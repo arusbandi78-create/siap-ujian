@@ -36,7 +36,7 @@ const base = z.object({
 
 function BankSoal() {
   const qc = useQueryClient();
-  const [filter, setFilter] = useState({ q: "", type: "all" });
+  const [filter, setFilter] = useState({ q: "", type: "all", subject: "" });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [previewQ, setPreviewQ] = useState<(typeof list)[number] | null>(null);
@@ -130,9 +130,12 @@ function BankSoal() {
     });
   }
 
+  const subjects = Array.from(new Set(list.map((q) => q.subject).filter(Boolean))).sort();
+
   const shown = list.filter(
     (q) =>
       (filter.type === "all" || q.type === filter.type) &&
+      (!filter.subject || q.subject === filter.subject) &&
       `${q.prompt} ${q.subject} ${q.topic}`.toLowerCase().includes(filter.q.toLowerCase()),
   );
 
@@ -162,6 +165,13 @@ function BankSoal() {
           <SelectContent>
             <SelectItem value="all">Semua tipe</SelectItem>
             {Object.entries(typeLabel).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={filter.subject} onValueChange={(v) => setFilter({ ...filter, subject: v })}>
+          <SelectTrigger className="w-44"><SelectValue placeholder="Semua mapel" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="">Semua mapel</SelectItem>
+            {subjects.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
           </SelectContent>
         </Select>
       </div>
