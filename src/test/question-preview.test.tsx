@@ -31,7 +31,7 @@ describe("QuestionPreview", () => {
     expect(iframe.getAttribute("src")).toContain("youtube-nocookie.com/embed/dQw4w9WgXcQ");
     expect(iframe.getAttribute("sandbox")).toContain("allow-scripts");
     // Option media show a loading state while signed URLs are fetched.
-    expect(screen.getAllByText("Memuat media…")).toHaveLength(3);
+    expect(screen.getAllByText(/⏳ Memuat media…/)).toHaveLength(3);
     expect(screen.getByText("A")).toBeTruthy();
     expect(screen.getByText("C")).toBeTruthy();
   });

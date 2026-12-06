@@ -51,7 +51,7 @@ function ExamEditor() {
       const [ex, eq, qs] = await Promise.all([
         supabase.from("exams").select("*").eq("id", id).single(),
         readAllRows((from, to) => supabase.from("exam_questions").select("question_id").eq("exam_id", id).order("question_id").range(from, to)),
-        readAllRows((from, to) => supabase.from("questions").select("id, type, prompt, subject, topic, points").order("created_at", { ascending: false }).order("id").range(from, to)),
+        readAllRows((from, to) => supabase.from("questions").select("id, type, prompt, subject, topic, points, media, option_media").order("created_at", { ascending: false }).order("id").range(from, to)),
       ]);
       if (ex.error) throw ex.error;
       return { exam: ex.data, selected: new Set((eq).map((r) => r.question_id)), questions: qs };
