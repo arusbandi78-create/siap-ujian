@@ -43,6 +43,7 @@ function ExamEditor() {
   const [e, setE] = useState<Exam | null>(null);
   const [saving, setSaving] = useState(false);
   const [soalFilter, setSoalFilter] = useState<string>("all");
+  const [soalSubjectFilter, setSoalSubjectFilter] = useState<string>("");
 
   const { data } = useQuery({
     queryKey: ["exam", id],
@@ -147,7 +148,11 @@ function ExamEditor() {
           {(() => {
             const allTypes = data.questions.map((q) => q.type);
             const uniqueTypes = [...new Set(allTypes)];
-            const filtered = soalFilter === "all" ? data.questions : data.questions.filter((q) => q.type === soalFilter);
+            const uniqueSubjects = [...new Set(data.questions.map((q) => q.subject).filter(Boolean))].sort();
+            const filtered = data.questions.filter((q) =>
+              (soalFilter === "all" || q.type === soalFilter) &&
+              (!soalSubjectFilter || q.subject === soalSubjectFilter),
+            );
             const selectedInFiltered = filtered.filter((q) => data.selected.has(q.id)).length;
             return (
               <>
@@ -169,6 +174,23 @@ function ExamEditor() {
                       {typeLabel[t]} ({allTypes.filter((x) => x === t).length})
                     </Button>
                   ))}
+                  {uniqueSubjects.map((s) => (
+                    <Button
+                      key={s}
+                      size="sm"
+                      variant={soalSubjectFilter === s ? "default" : "outline"}
+                      onClick={() => setSoalSubjectFilter(s)}
+                    >
+                      {s}
+                    </Button>
+                  ))}
+                  <Button
+                    size="sm"
+                    variant={soalSubjectFilter === "" ? "outline" : "default"}
+                    onClick={() => setSoalSubjectFilter("")}
+                  >
+                    Semua mapel
+                  </Button>
                   <span className="ml-auto text-xs text-muted-foreground">
                     {filtered.length} ditampilkan
                   </span>
