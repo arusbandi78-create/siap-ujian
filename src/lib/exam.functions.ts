@@ -265,6 +265,18 @@ export const logViolation = createServerFn({ method: "POST" })
     return { status, count: a.violation_count as number, max: a.exams.max_violations as number };
   });
 
+export const resumeExamAfterWarning = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) => tokenSchema.extend({ version: z.number().int().min(0) }).parse(d))
+  .handler(async ({ data }) => {
+    const db = await getAdmin();
+    const { error } = await db.rpc("resume_exam_after_warning", {
+      _hash: await sha256(data.token),
+      _version: data.version,
+    });
+    if (error) throw new Error(error.message || "Ujian belum dapat dilanjutkan.");
+    return { ok: true as const };
+  });
+
 export const submitExam = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => tokenSchema.parse(d))
   .handler(async ({ data }) => {
