@@ -67,7 +67,7 @@ function Audit() {
             <TableBody>
               {shown.map((v) => (
                 <TableRow key={v.id}>
-                  <TableCell className="whitespace-nowrap font-mono text-xs">{new Date(v.occurred_at).toLocaleString("id-ID", { dateStyle: "short", timeStyle: "medium" })}</TableCell>
+                  <TableCell className="whitespace-nowrap font-mono text-xs">{new Date(v.occurred_at).toLocaleString("id-ID", { dateStyle: "short", timeStyle: "medium", hour12: false })}</TableCell>
                   <TableCell><p className="font-medium">{v.attempts?.students?.full_name}</p><p className="text-xs text-muted-foreground">{v.attempts?.students?.class_name}</p></TableCell>
                   <TableCell>{v.exams?.title}<p className="text-xs text-muted-foreground">{v.exams?.code}</p></TableCell>
                   <TableCell><Badge variant="outline">{violationLabel[v.type] ?? v.type}</Badge></TableCell>

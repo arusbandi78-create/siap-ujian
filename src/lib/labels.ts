@@ -21,7 +21,7 @@ export const violationLabel: Record<string, string> = {
 };
 
 export const fmtDate = (s?: string | null) =>
-  s ? new Date(s).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }) : "-";
+  s ? new Date(s).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short", hour12: false }) : "-";
 
 export function durationText(start?: string | null, end?: string | null) {
   if (!start || !end) return "-";

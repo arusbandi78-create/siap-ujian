@@ -167,7 +167,7 @@ function AttemptDetail({ attemptId, onClose, onChanged }: { attemptId: string | 
             <div>
               <h3 className="mb-2 font-bold">Riwayat pelanggaran</h3>
               {data.vio.length === 0 ? <p className="text-sm text-muted-foreground">Tidak ada.</p> : (
-                <ul className="space-y-1 text-sm">{data.vio.map((v, i) => <li key={i} className="font-mono text-xs">{new Date(v.occurred_at).toLocaleString("id-ID", { timeStyle: "medium", dateStyle: "short" })} — {violationLabel[v.type] ?? v.type}</li>)}</ul>
+                <ul className="space-y-1 text-sm">{data.vio.map((v, i) => <li key={i} className="font-mono text-xs">{new Date(v.occurred_at).toLocaleString("id-ID", { timeStyle: "medium", dateStyle: "short", hour12: false })} — {violationLabel[v.type] ?? v.type}</li>)}</ul>
               )}
             </div>
           </div>

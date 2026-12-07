@@ -51,7 +51,7 @@ export function SyncStatus({ online, syncing, pending, savedAt }: { online: bool
   return (
     <p className="flex items-center gap-1 text-xs text-success">
       {savedAt ? <CloudCheck className="h-3 w-3" /> : <CloudUpload className="h-3 w-3" />}
-      {savedAt ? `Semua jawaban terkirim ke server · ${savedAt.toLocaleTimeString("id-ID")}` : online ? "Terkirim ke server" : "Offline"}
+      {savedAt ? `Semua jawaban terkirim ke server · ${savedAt.toLocaleTimeString("id-ID", { hour12: false })}` : online ? "Terkirim ke server" : "Offline"}
     </p>
   );
 }
