@@ -21,6 +21,12 @@ export function useExamGuard(active: boolean, onViolation: (t: ViolationType) =>
     };
     const onVis = () => document.visibilityState === "hidden" && fire("tab_hidden");
     const onBlur = () => {
+      // Mobile browsers can blur the page for OS UI, keyboard, or browser chrome
+      // without the student leaving the exam. Visibility/pagehide remain reliable
+      // signals for an actual app or tab switch on touch devices.
+      const touchDevice = navigator.maxTouchPoints > 0 ||
+        (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches);
+      if (touchDevice) return;
       // Focusing the embedded player is not leaving the exam. Visibility/pagehide
       // still suspend tab switching, and real window blur remains monitored.
       setTimeout(() => {

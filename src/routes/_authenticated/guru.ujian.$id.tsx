@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { toast } from "sonner";
-import { ArrowLeft, Trash2, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Trash2, ShieldCheck, Users, UserCheck } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import { PageHeader } from "@/components/PageHeader";
@@ -33,6 +33,8 @@ const schema = z
     max_violations: z.number().int().min(1).max(50),
     start_at: z.string(),
     end_at: z.string(),
+    allowed_classes: z.array(z.string()).default([]),
+    restrict_to_classes: z.boolean().default(false),
   })
   .refine((d) => new Date(d.end_at) > new Date(d.start_at), "Waktu selesai harus setelah waktu mulai");
 
@@ -44,6 +46,8 @@ function ExamEditor() {
   const [saving, setSaving] = useState(false);
   const [soalFilter, setSoalFilter] = useState<string>("all");
   const [soalSubjectFilter, setSoalSubjectFilter] = useState<string>("");
+  const [allowedClasses, setAllowedClasses] = useState<string[]>([]);
+  const [allowedStudents, setAllowedStudents] = useState<string[]>([]);
 
   const { data } = useQuery({
     queryKey: ["exam", id],
@@ -57,14 +61,32 @@ function ExamEditor() {
       return { exam: ex.data, selected: new Set((eq).map((r) => r.question_id)), questions: qs };
     },
   });
+  const { data: studentsData } = useQuery({
+    queryKey: ["students", "teacher"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("students").select("id, full_name, class_name").order("class_name").order("full_name");
+      if (error) throw error;
+      return data;
+    },
+  });
+  const { data: examStudents } = useQuery({
+    queryKey: ["exam_students", id],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("exam_students").select("student_id").eq("exam_id", id);
+      if (error) throw error;
+      return data?.map((r) => r.student_id) ?? [];
+    },
+  });
   useEffect(() => { if (data) setE(data.exam); }, [data]);
+  useEffect(() => { if (examStudents) setAllowedStudents(examStudents); }, [examStudents]);
+  useEffect(() => { if (e?.allowed_classes) setAllowedClasses(e.allowed_classes); }, [e]);
 
   if (!e || !data) return <p className="text-muted-foreground">Memuat…</p>;
   const set = <K extends keyof Exam>(k: K, v: Exam[K]) => setE({ ...e, [k]: v });
 
   async function save() {
     if (!e || !data) return;
-    const p = schema.safeParse(e);
+    const p = schema.safeParse({ ...e, allowed_classes: allowedClasses, restrict_to_classes: allowedClasses.length > 0 });
     if (!p.success) { toast.error(p.error.issues[0]?.message); return; }
     if (p.data.question_count > data.selected.size) { toast.error("Pilih soal yang cukup di tab Soal sebelum menyimpan."); return; }
     setSaving(true);
@@ -75,6 +97,15 @@ function ExamEditor() {
     }).eq("id", id);
     setSaving(false);
     if (error) { toast.error(error.message.includes("duplicate") ? "Kode ujian sudah dipakai" : error.message); return; }
+
+    // Save exam_students
+    await supabase.from("exam_students").delete().eq("exam_id", id);
+    if (allowedStudents.length > 0) {
+      const rows = allowedStudents.map((student_id) => ({ exam_id: id, student_id }));
+      const { error: esError } = await supabase.from("exam_students").insert(rows);
+      if (esError) { toast.error(esError.message); return; }
+    }
+
     toast.success("Pengaturan disimpan");
     qc.invalidateQueries({ queryKey: ["exams"] });
   }
@@ -126,7 +157,7 @@ function ExamEditor() {
           <Button onClick={save} disabled={saving}>{saving ? "Menyimpan…" : "Simpan"}</Button>
         </div>} />
       <Tabs defaultValue="umum">
-        <TabsList><TabsTrigger value="umum">Umum</TabsTrigger><TabsTrigger value="soal">Soal ({data.selected.size})</TabsTrigger><TabsTrigger value="mode">Exam Mode</TabsTrigger></TabsList>
+        <TabsList><TabsTrigger value="umum">Umum</TabsTrigger><TabsTrigger value="soal">Soal ({data.selected.size})</TabsTrigger><TabsTrigger value="mode">Exam Mode</TabsTrigger><TabsTrigger value="peserta">Peserta</TabsTrigger></TabsList>
 
         <TabsContent value="umum" className="mt-4 grid gap-4 rounded-2xl border bg-card p-5 md:grid-cols-2">
           <F label="Judul"><Input value={e.title} maxLength={150} onChange={(x) => set("title", x.target.value)} /></F>
@@ -238,6 +269,66 @@ function ExamEditor() {
           </div>
           <Toggle label="Wajib layar penuh (fullscreen)" v={e.require_fullscreen} on={(v) => set("require_fullscreen", v)} />
           <p className="text-sm text-destructive">Keluar dari halaman, berpindah tab/jendela, menutup, atau memuat ulang ujian langsung menangguhkan pengerjaan. Hanya guru yang dapat mengizinkan kembali melalui halaman Hasil. Jawaban tidak dihapus dan timer tetap berjalan.</p>
+        </TabsContent>
+
+        <TabsContent value="peserta" className="mt-4 space-y-6">
+          <div className="rounded-2xl border bg-card p-5">
+            <h3 className="mb-4 font-semibold">Batasan Kelas</h3>
+            <p className="mb-4 text-sm text-muted-foreground">Aktifkan untuk membatasi ujian hanya untuk kelas tertentu. Siswa dari kelas lain tidak bisa masuk meski tau kode ujian.</p>
+            <div className="mb-4">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={allowedClasses.length > 0} onChange={() => {
+                  if (allowedClasses.length > 0) {
+                    setAllowedClasses([]);
+                  } else {
+                    const classes = [...new Set(studentsData?.map((s) => s.class_name).filter(Boolean))].sort();
+                    setAllowedClasses(classes);
+                  }
+                }} className="h-4 w-4 accent-primary" />
+                <span className="text-sm font-medium">Batasan kelas aktif</span>
+              </label>
+            </div>
+            {allowedClasses.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {studentsData && [...new Set(studentsData.map((s) => s.class_name).filter(Boolean))].sort().map((cls) => (
+                  <label key={cls} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm cursor-pointer hover:bg-accent">
+                    <input type="checkbox" checked={allowedClasses.includes(cls)} onChange={(ev) => {
+                      setAllowedClasses(ev.target.checked
+                        ? [...allowedClasses, cls]
+                        : allowedClasses.filter((c) => c !== cls)
+                      );
+                    }} className="h-4 w-4 accent-primary" />
+                    <span>{cls}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl border bg-card p-5">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="font-semibold">Siswa Khusus</h3>
+              <span className="text-xs text-muted-foreground">{allowedStudents.length} siswa</span>
+            </div>
+            <p className="mb-4 text-sm text-muted-foreground">Tambahkan siswa individu yang boleh mengikuti ujian ini (meski tidak di kelas yang diizinkan).</p>
+            <div className="max-h-96 overflow-y-auto">
+              {studentsData?.map((s) => (
+                <label key={s.id} className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50">
+                  <div>
+                    <p className="font-medium">{s.full_name}</p>
+                    <p className="text-xs text-muted-foreground">{s.class_name || "—"}</p>
+                  </div>
+                  <input type="checkbox" checked={allowedStudents.includes(s.id)} onChange={(ev) => {
+                    setAllowedStudents(ev.target.checked
+                      ? [...allowedStudents, s.id]
+                      : allowedStudents.filter((id) => id !== s.id)
+                    );
+                  }} className="h-4 w-4 accent-primary" />
+                </label>
+              ))}
+              {(!studentsData || studentsData.length === 0) && <p className="text-sm text-muted-foreground">Belum ada data siswa. <a href="/guru/siswa" className="text-primary">Tambah siswa</a></p>}
+            </div>
+          </div>
         </TabsContent>
       </Tabs>
     </div>

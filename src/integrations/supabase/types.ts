@@ -163,6 +163,7 @@ export type Database = {
       }
       exams: {
         Row: {
+          allowed_classes: string[] | null
           code: string
           created_at: string
           duration_minutes: number
@@ -174,6 +175,7 @@ export type Database = {
           max_violations: number
           question_count: number | null
           require_fullscreen: boolean
+          restrict_to_classes: boolean
           show_results: boolean
           shuffle_options: boolean
           shuffle_questions: boolean
@@ -184,6 +186,7 @@ export type Database = {
           violation_action: string
         }
         Insert: {
+          allowed_classes?: string[] | null
           code: string
           created_at?: string
           duration_minutes?: number
@@ -195,6 +198,7 @@ export type Database = {
           max_violations?: number
           question_count?: number | null
           require_fullscreen?: boolean
+          restrict_to_classes?: boolean
           show_results?: boolean
           shuffle_options?: boolean
           shuffle_questions?: boolean
@@ -205,6 +209,7 @@ export type Database = {
           violation_action?: string
         }
         Update: {
+          allowed_classes?: string[] | null
           code?: string
           created_at?: string
           duration_minutes?: number
@@ -216,6 +221,7 @@ export type Database = {
           max_violations?: number
           question_count?: number | null
           require_fullscreen?: boolean
+          restrict_to_classes?: boolean
           show_results?: boolean
           shuffle_options?: boolean
           shuffle_questions?: boolean
@@ -379,6 +385,39 @@ export type Database = {
             columns: ["exam_id"]
             isOneToOne: false
             referencedRelation: "exams"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      exam_students: {
+        Row: {
+          created_at: string
+          exam_id: string
+          student_id: string
+        }
+        Insert: {
+          created_at?: string
+          exam_id: string
+          student_id: string
+        }
+        Update: {
+          created_at?: string
+          exam_id?: string
+          student_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "exam_students_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "exams"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "exam_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
             referencedColumns: ["id"]
           },
         ]

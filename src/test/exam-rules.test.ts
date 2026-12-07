@@ -40,6 +40,23 @@ describe("Exam rules", () => {
     expect(onExit).toHaveBeenCalledWith("window_blur");
     hook.unmount();
   });
+  it("ignores transient window blur on touch devices but detects a hidden page", async () => {
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 1 });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const onExit = vi.fn();
+    const hook = renderHook(() => useExamGuard(true, onExit, false));
+
+    await act(async () => { window.dispatchEvent(new Event("blur")); await new Promise((resolve) => setTimeout(resolve, 10)); });
+    expect(onExit).not.toHaveBeenCalled();
+
+    visibility.mockReturnValue("hidden");
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(onExit).toHaveBeenCalledWith("tab_hidden");
+
+    hook.unmount();
+    delete (navigator as Navigator & { maxTouchPoints?: number }).maxTouchPoints;
+    visibility.mockRestore();
+  });
   it("permits focusing assigned YouTube media but still detects losing window focus", async () => {
     const frame = document.createElement("iframe");
     frame.dataset['examMedia'] = "youtube";
