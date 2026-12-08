@@ -30,6 +30,7 @@ const schema = z
     duration_minutes: z.number().int().min(1, "Durasi minimal 1 menit").max(600),
     question_count: z.number().int().min(1, "Tetapkan jumlah soal per siswa"),
     kkm: z.number().int().min(0).max(100),
+    require_kkm: z.boolean().default(false),
     max_violations: z.number().int().min(1).max(50),
     start_at: z.string(),
     end_at: z.string(),
@@ -168,6 +169,7 @@ function ExamEditor() {
           <F label="Jadwal selesai"><Input type="datetime-local" value={toLocalInput(e.end_at)} onChange={(x) => x.target.value && set("end_at", fromLocalInput(x.target.value))} /></F>
           <F label="Jumlah soal per siswa"><Input type="number" min={1} value={e.question_count ?? ""} onChange={(x) => set("question_count", x.target.value ? Number(x.target.value) : null)} /></F>
           <F label="KKM (0–100)"><Input type="number" min={0} max={100} value={e.kkm} onChange={(x) => set("kkm", Number(x.target.value))} /></F>
+          <Toggle label="Blokir pengumpulan jika belum mencapai KKM" desc="Siswa hanya dapat mengirim jawaban jika nilai sudah mencapai atau melebihi KKM. Nilai soal uraian dihitung setelah penilaian guru." v={e.require_kkm} on={(v) => set("require_kkm", v)} />
           <div className="md:col-span-2"><F label="Instruksi untuk siswa"><Textarea rows={4} maxLength={5000} value={e.instructions} onChange={(x) => set("instructions", x.target.value)} /></F></div>
           <Toggle label="Ujian aktif" desc="Siswa dapat masuk dengan kode ini" v={e.is_active} on={(v) => set("is_active", v)} />
           <Toggle label="Izinkan siswa melihat nilai" desc="Nilai tampil setelah siswa mengirim" v={e.show_results} on={(v) => set("show_results", v)} />

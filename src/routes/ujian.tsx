@@ -437,8 +437,18 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
         finish();
         return;
       } catch (e) {
+        const message = (e as Error)?.message ?? "";
+        // Blokir KKM dari server: hentikan percobaan kirim, tunggu siswa
+        // memperbaiki jawaban atau verifikasi dari guru.
+        if (message.includes("di bawah KKM")) {
+          localStorage.removeItem(pendingSubmitKey(token));
+          setWaitingSubmit(false);
+          setSubmitting(false);
+          toast.error(message);
+          return;
+        }
         if (i === 2 || !navigator.onLine) {
-          if (!(e instanceof TypeError) && navigator.onLine) toast.error((e as Error).message);
+          if (!(e instanceof TypeError) && navigator.onLine) toast.error(message);
           else toast.info("Belum ada koneksi. Jawaban aman di perangkat dan akan dikirim otomatis saat internet kembali.");
           setSubmitting(false);
           return;
@@ -600,6 +610,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
             <AlertDialogTitle>Kirim jawaban sekarang?</AlertDialogTitle>
             <AlertDialogDescription>
               {unanswered > 0 ? `Masih ada ${unanswered} soal belum dijawab. ` : "Semua soal sudah dijawab. "}
+              {exam.exam.require_kkm ? `Pengumpulan hanya diperbolehkan jika nilai sudah mencapai KKM ${exam.exam.kkm}. Nilai akan dicek saat mengirim. ` : ""}
               Setelah dikirim, jawaban tidak dapat diubah.
             </AlertDialogDescription>
           </AlertDialogHeader>

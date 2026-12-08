@@ -175,6 +175,7 @@ export type Database = {
           max_violations: number
           question_count: number | null
           require_fullscreen: boolean
+          require_kkm: boolean
           restrict_to_classes: boolean
           show_results: boolean
           shuffle_options: boolean
@@ -198,6 +199,7 @@ export type Database = {
           max_violations?: number
           question_count?: number | null
           require_fullscreen?: boolean
+          require_kkm?: boolean
           restrict_to_classes?: boolean
           show_results?: boolean
           shuffle_options?: boolean
@@ -221,6 +223,7 @@ export type Database = {
           max_violations?: number
           question_count?: number | null
           require_fullscreen?: boolean
+          require_kkm?: boolean
           restrict_to_classes?: boolean
           show_results?: boolean
           shuffle_options?: boolean

@@ -58,6 +58,7 @@ function examPublic(e: any) {
     start_at: e.start_at,
     end_at: e.end_at,
     kkm: e.kkm,
+    require_kkm: e.require_kkm,
     require_fullscreen: e.require_fullscreen,
     max_violations: e.max_violations,
     violation_action: e.violation_action as "warn" | "suspend" | "submit",
@@ -282,8 +283,29 @@ export const submitExam = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { db, a } = await loadAttempt(data.token);
     const status = await finalizeIfExpired(db, a);
-    if (status === "in_progress") await submitAttempt(db, a.id);
-    else if (status !== "submitted") throw new Error("Ujian tidak dapat dikirim saat ini.");
+    if (status === "submitted") return { status: "submitted" as const };
+    if (status !== "in_progress") throw new Error("Ujian tidak dapat dikirim saat ini.");
+
+    const e = a.exams as any;
+    // Jika guru mengaktifkan syarat KKM, hitung nilai terlebih dahulu dan
+    // terima pengumpulan hanya jika nilai sudah mencapai atau melebihi KKM.
+    if (e.require_kkm) {
+      await db.rpc("grade_attempt", { _attempt: a.id });
+      const { data: fresh } = await db
+        .from("attempts")
+        .select("score")
+        .eq("id", a.id)
+        .single();
+      const score = Number(fresh?.score ?? 0);
+      const kkm = Number(e.kkm ?? 0);
+      if (score < kkm) {
+        throw new Error(
+          `Tidak dapat mengirim jawaban: nilai kamu ${score} masih di bawah KKM ${kkm}. Periksa kembali jawaban atau hubungi guru untuk bantuan.`
+        );
+      }
+    }
+
+    await submitAttempt(db, a.id);
     return { status: "submitted" as const };
   });
 
