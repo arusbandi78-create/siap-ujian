@@ -50,6 +50,7 @@ function ExamEditor() {
   const [allowedClasses, setAllowedClasses] = useState<string[]>([]);
   const [allowedStudents, setAllowedStudents] = useState<string[]>([]);
   const [perStudentKkm, setPerStudentKkm] = useState<Record<string, number>>({});
+  const [studentsToDelete, setStudentsToDelete] = useState<Set<string>>(new Set());
 
   const { data } = useQuery({
     queryKey: ["exam", id],
@@ -97,6 +98,41 @@ function ExamEditor() {
 
   if (!e || !data) return <p className="text-muted-foreground">Memuat…</p>;
   const set = <K extends keyof Exam>(k: K, v: Exam[K]) => setE({ ...e, [k]: v });
+
+  async function deleteStudent(studentId: string) {
+    if (!confirm("Hapus siswa ini dari ujian?")) return;
+    const { error } = await supabase
+      .from("exam_students")
+      .delete()
+      .eq("exam_id", id)
+      .eq("student_id", studentId);
+    if (error) { toast.error(error.message); return; }
+    setAllowedStudents(prev => prev.filter(s => s !== studentId));
+    const { [studentId]: _, ...restKkm } = perStudentKkm;
+    setPerStudentKkm(restKkm);
+    setStudentsToDelete(prev => { const next = new Set(prev); next.delete(studentId); return next; });
+    qc.invalidateQueries({ queryKey: ["exam_students", id] });
+    toast.success("Siswa dihapus dari ujian");
+  }
+
+  async function bulkDelete() {
+    if (studentsToDelete.size === 0) return;
+    if (!confirm(`Hapus ${studentsToDelete.size} siswa yang dipilih dari ujian?`)) return;
+    const ids = [...studentsToDelete];
+    const { error } = await supabase
+      .from("exam_students")
+      .delete()
+      .eq("exam_id", id)
+      .in("student_id", ids);
+    if (error) { toast.error(error.message); return; }
+    setAllowedStudents(prev => prev.filter(s => !ids.includes(s)));
+    let nextKkm = perStudentKkm;
+    ids.forEach(sid => { const { [sid]: _, ...rest } = nextKkm; nextKkm = rest; });
+    setPerStudentKkm(nextKkm);
+    setStudentsToDelete(new Set());
+    qc.invalidateQueries({ queryKey: ["exam_students", id] });
+    toast.success(`${ids.length} siswa dihapus dari ujian`);
+  }
 
   async function save() {
     if (!e || !data) return;
@@ -330,9 +366,33 @@ function ExamEditor() {
               <span className="text-xs text-muted-foreground">{allowedStudents.length} siswa</span>
             </div>
             <p className="mb-4 text-sm text-muted-foreground">Tambahkan siswa individu yang boleh mengikuti ujian ini (meski tidak di kelas yang diizinkan).</p>
+
+            {/* Bulk delete controls */}
+            {studentsToDelete.size > 0 && (
+              <div className="mb-3 flex items-center gap-2 rounded-lg border border-destructive/50 bg-destructive/5 p-2">
+                <input
+                  type="checkbox"
+                  checked={studentsToDelete.size > 0}
+                  onChange={() => {
+                    if (studentsToDelete.size === studentsData?.length) {
+                      setStudentsToDelete(new Set());
+                    } else {
+                      setStudentsToDelete(new Set(studentsData?.map((s) => s.id) ?? []));
+                    }
+                  }}
+                  className="h-4 w-4 accent-destructive"
+                />
+                <span className="text-sm text-destructive font-medium">{studentsToDelete.size} siswa dipilih untuk dihapus</span>
+                <Button size="sm" variant="destructive" onClick={bulkDelete} disabled={studentsToDelete.size === 0}>
+                  <Trash2 className="h-4 w-4" /> Hapus terpilih
+                </Button>
+              </div>
+            )}
+
             <div className="max-h-96 overflow-y-auto">
               {studentsData?.map((s) => {
                 const studentKkm = perStudentKkm[s.id] ?? e.kkm ?? 75;
+                const isSelectedForDelete = studentsToDelete.has(s.id);
                 return (
                   <label key={s.id} className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50">
                     <div>
@@ -364,6 +424,15 @@ function ExamEditor() {
                         }}
                         className="w-20 h-8 text-xs"
                       />
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        onClick={() => deleteStudent(s.id)}
+                        className="h-8 w-8 p-0"
+                        aria-label={`Hapus ${s.full_name}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
                     </div>
                   </label>
                 );
