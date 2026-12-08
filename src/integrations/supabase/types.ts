@@ -396,16 +396,19 @@ export type Database = {
         Row: {
           created_at: string
           exam_id: string
+          kkm: number | null
           student_id: string
         }
         Insert: {
           created_at?: string
           exam_id: string
+          kkm?: number | null
           student_id: string
         }
         Update: {
           created_at?: string
           exam_id?: string
+          kkm?: number | null
           student_id?: string
         }
         Relationships: [

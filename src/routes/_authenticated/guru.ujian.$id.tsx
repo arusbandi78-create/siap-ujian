@@ -49,6 +49,7 @@ function ExamEditor() {
   const [soalSubjectFilter, setSoalSubjectFilter] = useState<string>("");
   const [allowedClasses, setAllowedClasses] = useState<string[]>([]);
   const [allowedStudents, setAllowedStudents] = useState<string[]>([]);
+  const [perStudentKkm, setPerStudentKkm] = useState<Record<string, number>>({});
 
   const { data } = useQuery({
     queryKey: ["exam", id],
@@ -73,13 +74,25 @@ function ExamEditor() {
   const { data: examStudents } = useQuery({
     queryKey: ["exam_students", id],
     queryFn: async () => {
-      const { data, error } = await supabase.from("exam_students").select("student_id").eq("exam_id", id);
+      const { data, error } = await supabase
+        .from("exam_students")
+        .select("student_id, kkm")
+        .eq("exam_id", id);
       if (error) throw error;
-      return data?.map((r) => r.student_id) ?? [];
+      return data ?? [];
     },
   });
   useEffect(() => { if (data) setE(data.exam); }, [data]);
-  useEffect(() => { if (examStudents) setAllowedStudents(examStudents); }, [examStudents]);
+  useEffect(() => {
+    if (examStudents) {
+      setAllowedStudents(examStudents.map((r) => r.student_id));
+      const kkmMap: Record<string, number> = {};
+      examStudents.forEach((r) => {
+        kkmMap[r.student_id] = r.kkm ?? e.kkm ?? 75;
+      });
+      setPerStudentKkm(kkmMap);
+    }
+  }, [examStudents, e?.kkm]);
   useEffect(() => { if (e?.allowed_classes) setAllowedClasses(e.allowed_classes); }, [e]);
 
   if (!e || !data) return <p className="text-muted-foreground">Memuat…</p>;
@@ -102,7 +115,11 @@ function ExamEditor() {
     // Save exam_students
     await supabase.from("exam_students").delete().eq("exam_id", id);
     if (allowedStudents.length > 0) {
-      const rows = allowedStudents.map((student_id) => ({ exam_id: id, student_id }));
+      const rows = allowedStudents.map((student_id) => ({
+        exam_id: id,
+        student_id,
+        kkm: perStudentKkm[student_id] ?? null,
+      }));
       const { error: esError } = await supabase.from("exam_students").insert(rows);
       if (esError) { toast.error(esError.message); return; }
     }
@@ -314,20 +331,43 @@ function ExamEditor() {
             </div>
             <p className="mb-4 text-sm text-muted-foreground">Tambahkan siswa individu yang boleh mengikuti ujian ini (meski tidak di kelas yang diizinkan).</p>
             <div className="max-h-96 overflow-y-auto">
-              {studentsData?.map((s) => (
-                <label key={s.id} className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50">
-                  <div>
-                    <p className="font-medium">{s.full_name}</p>
-                    <p className="text-xs text-muted-foreground">{s.class_name || "—"}</p>
-                  </div>
-                  <input type="checkbox" checked={allowedStudents.includes(s.id)} onChange={(ev) => {
-                    setAllowedStudents(ev.target.checked
-                      ? [...allowedStudents, s.id]
-                      : allowedStudents.filter((id) => id !== s.id)
-                    );
-                  }} className="h-4 w-4 accent-primary" />
-                </label>
-              ))}
+              {studentsData?.map((s) => {
+                const studentKkm = perStudentKkm[s.id] ?? e.kkm ?? 75;
+                return (
+                  <label key={s.id} className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50">
+                    <div>
+                      <p className="font-medium">{s.full_name}</p>
+                      <p className="text-xs text-muted-foreground">{s.class_name || "—"}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={allowedStudents.includes(s.id)}
+                        onChange={(ev) => {
+                          setAllowedStudents(ev.target.checked
+                            ? [...allowedStudents, s.id]
+                            : allowedStudents.filter((id) => id !== s.id));
+                        }}
+                        className="h-4 w-4 accent-primary"
+                      />
+                      <Label className="text-xs text-muted-foreground">KKM</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={studentKkm}
+                        onChange={(x) => {
+                          const v = Number(x.target.value);
+                          if (!isNaN(v)) {
+                            setPerStudentKkm({ ...perStudentKkm, [s.id]: v });
+                          }
+                        }}
+                        className="w-20 h-8 text-xs"
+                      />
+                    </div>
+                  </label>
+                );
+              })}
               {(!studentsData || studentsData.length === 0) && <p className="text-sm text-muted-foreground">Belum ada data siswa. <a href="/guru/siswa" className="text-primary">Tambah siswa</a></p>}
             </div>
           </div>

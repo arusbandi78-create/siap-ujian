@@ -297,7 +297,17 @@ export const submitExam = createServerFn({ method: "POST" })
         .eq("id", a.id)
         .single();
       const score = Number(fresh?.score ?? 0);
-      const kkm = Number(e.kkm ?? 0);
+
+      // Gunakan KKM per-siswa jika diatur, fallback ke KKM ujian global.
+      let kkm = Number(e.kkm ?? 0);
+      const { data: es } = await db
+        .from("exam_students")
+        .select("kkm")
+        .eq("exam_id", a.exam_id)
+        .eq("student_id", a.student_id)
+        .maybeSingle();
+      if (es?.kkm != null) kkm = Number(es.kkm);
+
       if (score < kkm) {
         throw new Error(
           `Tidak dapat mengirim jawaban: nilai kamu ${score} masih di bawah KKM ${kkm}. Periksa kembali jawaban atau hubungi guru untuk bantuan.`
@@ -318,5 +328,16 @@ export const getResult = createServerFn({ method: "POST" })
     if (a.status !== "submitted" || !a.exams.show_results) return { ...base, visible: false as const };
     const { data: fresh } = await db.from("attempts").select("score").eq("id", a.id).single();
     const score = Number(fresh?.score ?? 0);
-    return { ...base, visible: true as const, score, kkm: a.exams.kkm as number, passed: score >= a.exams.kkm };
+
+    // Gunakan KKM per-siswa jika diatur, fallback ke KKM ujian global.
+    let kkm = Number(a.exams.kkm ?? 0);
+    const { data: es } = await db
+      .from("exam_students")
+      .select("kkm")
+      .eq("exam_id", a.exam_id)
+      .eq("student_id", a.student_id)
+      .maybeSingle();
+    if (es?.kkm != null) kkm = Number(es.kkm);
+
+    return { ...base, visible: true as const, score, kkm, passed: score >= kkm };
   });
