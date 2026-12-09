@@ -18,7 +18,7 @@ export function useExamGuard(active: boolean, onViolation: (t: ViolationType) =>
     const fire = (t: ViolationType) => {
       if (disposed) return;
       const now = Date.now();
-      if (now - last.current < 2000) return;
+      if (t !== "page_exit" && now - last.current < 2000) return;
       last.current = now;
       cb.current(t);
     };

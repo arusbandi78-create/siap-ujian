@@ -58,20 +58,21 @@ function UjianPage() {
   const [exam, setExam] = useState<Started | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
   const [warningUntil, setWarningUntil] = useState<number | null>(null);
-  const [requiresTeacher, setRequiresTeacher] = useState(false);
+  const selfResumableViolationVersion = useRef<number | null>(null);
+  const currentAttemptVersion = useRef<number | null>(null);
+  currentAttemptVersion.current = exam?.resume_version ?? info?.resume_version ?? null;
   const fInfo = useServerFn(getExamInfo);
   const fStart = useServerFn(startExam);
   const fReset = useServerFn(resetAttempt);
   const fResumeAfterWarning = useServerFn(resumeExamAfterWarning);
 
-  const showViolationWarning = useCallback((count: number) => {
-    if (count > 5) {
-      setRequiresTeacher(true);
+  const showViolationWarning = useCallback((type: ViolationType, version: number) => {
+    selfResumableViolationVersion.current = type === "page_exit" ? null : version;
+    if (type === "page_exit") {
       setPhase("suspended");
       void exitFullscreen();
       return;
     }
-    setRequiresTeacher(false);
     setWarningUntil(Date.now() + 30_000);
     setPhase("warning");
     void exitFullscreen();
@@ -90,7 +91,6 @@ function UjianPage() {
         return;
       }
       if (result.status === "suspended") {
-        setRequiresTeacher(result.violation_count > 5);
         setPhase("suspended");
         return;
       }
@@ -109,7 +109,6 @@ function UjianPage() {
       setInfo(nextInfo);
       setExam(started);
       setOfflineMode(false);
-      setRequiresTeacher(false);
       setPhase("exam");
       toast.success("Ujian ulang dimulai.");
     } catch (error) {
@@ -122,7 +121,6 @@ function UjianPage() {
           return;
         }
         if (currentInfo.status === "suspended") {
-          setRequiresTeacher(currentInfo.violation_count > 5);
           setPhase("suspended");
           return;
         }
@@ -136,6 +134,13 @@ function UjianPage() {
   const resumeAfterWarning = useCallback(async () => {
     if (!token || !info || warningUntil === null || Date.now() < warningUntil) return;
     try {
+      if (info.exam.require_fullscreen && !document.fullscreenElement) {
+        const entered = await enterFullscreen();
+        if (!entered) {
+          toast.error("Layar penuh wajib untuk melanjutkan ujian. Coba lagi atau hubungi guru.");
+          return;
+        }
+      }
       await fResumeAfterWarning({ data: { token, version: info.resume_version } });
       localStorage.removeItem(exitLockKey(token));
       localStorage.removeItem(activeExamKey(token));
@@ -161,8 +166,8 @@ function UjianPage() {
       toast.success("Silakan lanjutkan ujian. Pelanggaran tetap tercatat.");
     } catch (e) {
       const message = (e as Error).message || "Ujian belum dapat dilanjutkan. Coba lagi.";
-      if (message.includes("Batas lima peringatan")) {
-        setRequiresTeacher(true);
+      if (message.includes("Keluar atau membuka ulang ujian memerlukan verifikasi guru")) {
+        void exitFullscreen();
         setPhase("suspended");
       } else toast.error(message);
     }
@@ -190,7 +195,6 @@ function UjianPage() {
               return;
             }
             if (result.status === "suspended") {
-              setRequiresTeacher(result.violation_count > 5);
               setPhase("suspended");
               return;
             }
@@ -208,7 +212,6 @@ function UjianPage() {
             );
             setInfo(retryInfo);
             setExam(started);
-            setRequiresTeacher(false);
             setPhase("exam");
             toast.success("Ujian ulang dimulai.");
             return;
@@ -223,7 +226,6 @@ function UjianPage() {
         }
         if (i.status === "submitted") { clearExamCache(t); navigate({ to: "/selesai" }); }
         else if (i.status === "suspended") {
-          setRequiresTeacher(i.violation_count > 5);
           setPhase("suspended");
         }
         else if (localStorage.getItem(exitLockKey(t))) {
@@ -336,10 +338,8 @@ function UjianPage() {
       <Center>
         <div className="max-w-md rounded-2xl border bg-card p-8 text-center shadow-soft">
           <ShieldAlert className="mx-auto h-14 w-14 text-destructive" />
-          <h1 className="mt-4 text-2xl font-extrabold">{requiresTeacher ? "Perlu Verifikasi Guru" : "Ujian Ditangguhkan"}</h1>
-          <p className="mt-2 text-muted-foreground">{requiresTeacher
-            ? "Batas lima peringatan telah terlampaui. Jawabanmu tetap tersimpan. Hubungi guru/pengawas untuk verifikasi agar dapat melanjutkan."
-            : "Aktivitas keluar atau pembukaan ulang ujian terdeteksi. Jawabanmu tetap aman tersimpan. Hubungi guru/pengawas untuk verifikasi agar dapat melanjutkan."}</p>
+          <h1 className="mt-4 text-2xl font-extrabold">Perlu Verifikasi Guru</h1>
+          <p className="mt-2 text-muted-foreground">Aktivitas keluar atau pembukaan ulang ujian terdeteksi. Jawabanmu tetap aman tersimpan. Hubungi guru/pengawas untuk verifikasi agar dapat melanjutkan.</p>
           <p className="mt-4 text-xs text-muted-foreground">Halaman ini akan otomatis berlanjut setelah diverifikasi.</p>
           <Button variant="outline" className="mt-4" onClick={stopExamAlarm}><VolumeX className="h-4 w-4" /> Hentikan sirine</Button>
         </div>
@@ -355,7 +355,11 @@ function UjianPage() {
       token={token}
       exam={exam}
       onViolationDetected={showViolationWarning}
-      onSuspended={() => { setRequiresTeacher(true); setPhase("suspended"); }}
+      onSuspended={(version) => {
+        if (selfResumableViolationVersion.current !== version && currentAttemptVersion.current === version) {
+          setPhase("suspended");
+        }
+      }}
       onDone={() => { exitFullscreen(); navigate({ to: "/selesai" }); }}
       onRetry={retryExam}
     />;
@@ -423,7 +427,7 @@ function ViolationWarning({ until, onContinue }: { until: number; onContinue: ()
           <AlertDialogHeader>
             <AlertDialogTitle>Peringatan aktivitas ujian</AlertDialogTitle>
             <AlertDialogDescription>
-              Aktivitas keluar dari halaman ujian tercatat. Mohon tetap di halaman ini. Kamu dapat melanjutkan setelah hitung mundur selesai.
+              Pelanggaran aktivitas ujian tercatat. Tetap di halaman ini dan lanjutkan setelah hitung mundur selesai.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <p className="py-3 text-center font-mono text-4xl font-bold tabular-nums" role="timer" aria-live="polite">
@@ -443,8 +447,8 @@ function ViolationWarning({ until, onContinue }: { until: number; onContinue: ()
 function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onRetry }: {
   token: string;
   exam: Started;
-  onViolationDetected: (count: number) => void;
-  onSuspended: () => void;
+  onViolationDetected: (type: ViolationType, version: number) => void;
+  onSuspended: (version: number) => void;
   onDone: () => void;
   onRetry: () => Promise<void>;
 }) {
@@ -514,7 +518,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
       let r: Awaited<ReturnType<typeof saveAnswers>> | undefined;
       for (const group of batches(payload)) {
         r = await fSave({ data: { token, answers: group } });
-        if (r.status === "suspended") { onSuspended(); return false; }
+        if (r.status === "suspended") { onSuspended(exam.resume_version); return false; }
         if (r.status === "submitted") { if (!finished.current) finish(); return false; }
       }
       if (!r) return true;
@@ -533,7 +537,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
       inFlight.current = false;
       setSyncing(false);
     }
-  }, [answers, fSave, token, bk, onSuspended, finish]);
+  }, [answers, fSave, token, bk, onSuspended, finish, exam.resume_version]);
 
   const answersRef = useRef(answers);
   answersRef.current = answers;
@@ -649,8 +653,8 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
     // Keepalive survives page close; the endpoint verifies the attempt token.
     void fetch("/api/public/exam-exit", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ type, version: exam.resume_version }), keepalive: true }).catch(() => {});
     void fViolation({ data: { token, type, version: exam.resume_version } }).catch(() => {});
-    onViolationDetected(exam.violation_count + 1);
-  }, [fViolation, token, onViolationDetected, exam.resume_version, exam.violation_count, allKey, bk]);
+    onViolationDetected(type, exam.resume_version);
+  }, [fViolation, token, onViolationDetected, exam.resume_version, allKey, bk]);
 
   useEffect(() => {
     localStorage.setItem(activeExamKey(token), String(exam.resume_version));

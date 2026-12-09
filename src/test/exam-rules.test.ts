@@ -128,6 +128,20 @@ describe("Exam rules", () => {
     expect(onExit).toHaveBeenCalledWith("page_exit");
     hook.unmount();
   });
+  it("does not coalesce a page exit with another violation", () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const onExit = vi.fn();
+    const hook = renderHook(() => useExamGuard(true, onExit, true));
+
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("pagehide"));
+    });
+
+    expect(onExit.mock.calls.map(([type]) => type)).toEqual(["tab_hidden", "page_exit"]);
+    hook.unmount();
+    visibility.mockRestore();
+  });
   it("detects switching away from the exam", async () => {
     const onExit = vi.fn();
     const hook = renderHook(() => useExamGuard(true, onExit, true));
