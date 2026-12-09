@@ -1,9 +1,10 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { toast } from "sonner";
-import { ArrowLeft, Trash2, ShieldCheck, Users, UserCheck } from "lucide-react";
+import { ArrowLeft, Download, Trash2, ShieldCheck, Upload, Users, UserCheck } from "lucide-react";
+import * as XLSX from "xlsx";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import { PageHeader } from "@/components/PageHeader";
@@ -14,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { readAllRows } from "@/lib/exam-rules";
+import { parseQuestionCountImport, readAllRows } from "@/lib/exam-rules";
 import { fromLocalInput, toLocalInput, typeLabel } from "@/lib/labels";
 
 export const Route = createFileRoute("/_authenticated/guru/ujian/$id")({ head: () => ({ meta: [{ title: "Pengaturan Ujian — SiapUjian" }, { name: "description", content: "Atur jumlah soal, pengacakan dan keamanan ujian." }, { property: "og:title", content: "Pengaturan Ujian — SiapUjian" }, { property: "og:description", content: "Atur jumlah soal, pengacakan dan keamanan ujian." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" }] }), component: ExamEditor });
@@ -53,6 +54,8 @@ function ExamEditor() {
   const [perStudentQuestionCount, setPerStudentQuestionCount] = useState<Record<string, number>>({});
   const [studentsToDelete, setStudentsToDelete] = useState<Set<string>>(new Set());
   const [deletedStudentIds, setDeletedStudentIds] = useState<Set<string>>(new Set());
+  const [importingQuestionCounts, setImportingQuestionCounts] = useState(false);
+  const questionCountFileInput = useRef<HTMLInputElement>(null);
 
   const { data } = useQuery({
     queryKey: ["exam", id],
@@ -169,6 +172,59 @@ function ExamEditor() {
 
     toast.success("Pengaturan disimpan");
     qc.invalidateQueries({ queryKey: ["exams"] });
+  }
+
+  function downloadQuestionCountTemplate() {
+    const worksheet = XLSX.utils.aoa_to_sheet([
+      ["Nama Lengkap", "Kelas", "Jumlah Soal"],
+    ]);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Jumlah Soal");
+    XLSX.writeFile(workbook, "template-jumlah-soal.xlsx");
+  }
+
+  async function importQuestionCounts(file: File) {
+    setImportingQuestionCounts(true);
+    try {
+      if (!data) throw new Error("Data ujian belum dimuat.");
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
+      const firstSheetName = workbook.SheetNames[0];
+      if (!firstSheetName) throw new Error("File Excel kosong.");
+      const worksheet = workbook.Sheets[firstSheetName];
+      if (!worksheet) throw new Error("Sheet Excel tidak ditemukan.");
+      const rows = XLSX.utils.sheet_to_json(worksheet, {
+        header: 1,
+        raw: true,
+        defval: "",
+      }) as unknown[][];
+      const eligibleStudents = (studentsData ?? [])
+        .filter((student) => allowedClasses.length === 0 || allowedClasses.includes(student.class_name || ""))
+        .filter((student) => !deletedStudentIds.has(student.id));
+      const result = parseQuestionCountImport(rows, eligibleStudents, data.selected.size);
+      if (result.updates.length === 0) {
+        if (result.errors.length > 0) throw new Error(result.errors.slice(0, 5).join("\n"));
+        throw new Error("Tidak ada jumlah soal untuk diimpor.");
+      }
+
+      const studentIds = result.updates.map((update) => update.studentId);
+      setPerStudentQuestionCount((current) => {
+        const next = { ...current };
+        result.updates.forEach(({ studentId, questionCount }) => {
+          next[studentId] = questionCount;
+        });
+        return next;
+      });
+      setAllowedStudents((current) => [...new Set([...current, ...studentIds])]);
+      toast.success(
+        `Jumlah soal diimpor untuk ${studentIds.length} siswa. Siswa tersebut dipilih agar pengaturan per siswa tersimpan.`,
+      );
+      if (result.errors.length > 0) toast.error(result.errors.slice(0, 5).join("\n"));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Gagal membaca file Excel.");
+    } finally {
+      setImportingQuestionCounts(false);
+      if (questionCountFileInput.current) questionCountFileInput.current.value = "";
+    }
   }
 
   async function toggleQ(qid: string, on: boolean) {
@@ -373,6 +429,37 @@ function ExamEditor() {
               <span className="text-xs text-muted-foreground">{allowedStudents.length} siswa</span>
             </div>
             <p className="mb-4 text-sm text-muted-foreground">Tambahkan siswa individu yang boleh mengikuti ujian ini (meski tidak di kelas yang diizinkan).</p>
+            <div className="mb-4 flex flex-wrap gap-2">
+              <input
+                ref={questionCountFileInput}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void importQuestionCounts(file);
+                }}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={downloadQuestionCountTemplate}
+              >
+                <Download className="h-4 w-4" /> Template jumlah soal
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => questionCountFileInput.current?.click()}
+                disabled={importingQuestionCounts}
+              >
+                <Upload className="h-4 w-4" />
+                {importingQuestionCounts ? "Memproses..." : "Unggah jumlah soal"}
+              </Button>
+            </div>
+            <p className="mb-4 text-xs text-muted-foreground">
+              File harus berisi kolom Nama Lengkap, Kelas, dan Jumlah Soal. Siswa yang diimpor akan dicentang agar pengaturan per siswa tersimpan.
+            </p>
 
             {/* Bulk delete controls */}
             {studentsToDelete.size > 0 && (

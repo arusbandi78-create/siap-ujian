@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
-import { batches, filterStudentsForExam, readAllRows, selectExamQuestions } from "@/lib/exam-rules";
+import {
+  batches,
+  filterStudentsForExam,
+  parseQuestionCountImport,
+  readAllRows,
+  selectExamQuestions,
+} from "@/lib/exam-rules";
 import { useExamGuard } from "@/hooks/use-exam-guard";
 
 describe("Exam rules", () => {
@@ -45,6 +51,42 @@ describe("Exam rules", () => {
     ];
 
     expect(filterStudentsForExam(students, false, null, new Set())).toEqual(students);
+  });
+  it("imports question counts by exact student name and class", () => {
+    const result = parseQuestionCountImport(
+      [
+        ["Nama Lengkap", "Kelas", "Jumlah Soal"],
+        ["Siswa XI", "XI DPIB", 20],
+        ["Siswa X", "X DPIB", 15],
+      ],
+      [
+        { id: "xi", full_name: "Siswa XI", class_name: "XI DPIB" },
+      ],
+      30,
+    );
+
+    expect(result).toEqual({
+      updates: [{ studentId: "xi", questionCount: 20 }],
+      errors: ['Baris 3: Siswa "Siswa X" (X DPIB) tidak ditemukan atau tidak diizinkan untuk ujian ini.'],
+    });
+  });
+  it("rejects repeated students and counts above the available question total", () => {
+    const result = parseQuestionCountImport(
+      [
+        ["Nama Lengkap", "Kelas", "Jumlah Soal"],
+        ["Siswa XI", "XI DPIB", 31],
+        ["Siswa XI", "XI DPIB", 20],
+        ["Siswa XI", "XI DPIB", 10],
+      ],
+      [{ id: "xi", full_name: "Siswa XI", class_name: "XI DPIB" }],
+      30,
+    );
+
+    expect(result.updates).toEqual([{ studentId: "xi", questionCount: 20 }]);
+    expect(result.errors).toEqual([
+      "Baris 2: Jumlah Soal harus bilangan bulat antara 1 dan 30.",
+      'Baris 4: Siswa "Siswa XI" tercantum lebih dari sekali.',
+    ]);
   });
   it("detects forced page exit", () => {
     const onExit = vi.fn();
