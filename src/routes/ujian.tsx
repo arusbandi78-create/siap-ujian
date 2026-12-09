@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { getExamInfo, checkKKM, logViolation, resumeExamAfterWarning, resetAttempt, saveAnswers, startExam, submitExam } from "@/lib/exam.functions";
+import { getExamInfo, checkKKM, reviewAnswer, logViolation, resumeExamAfterWarning, resetAttempt, saveAnswers, startExam, submitExam } from "@/lib/exam.functions";
 import { studentSession, backupKey, examCacheKey, pendingSubmitKey, clearExamCache, exitLockKey, activeExamKey, retryExamKey } from "@/lib/student-session";
 import { OfflineHelp, SyncStatus } from "@/components/OfflineHelp";
 import { useExamGuard, enterFullscreen, exitFullscreen, type ViolationType } from "@/hooks/use-exam-guard";
@@ -456,6 +456,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
   const fViolation = useServerFn(logViolation);
   const fSubmit = useServerFn(submitExam);
   const fCheckKKM = useServerFn(checkKKM);
+  const fReviewAnswer = useServerFn(reviewAnswer);
   const bk = backupKey(token);
   const allKey = bk + "_all";
 
@@ -490,6 +491,9 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
   const [kkmBlocked, setKkmBlocked] = useState(false);
   const [kkmResult, setKkmResult] = useState<{ score: number; kkm: number; passed: boolean } | null>(null);
   const [checkingKKM, setCheckingKKM] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [reviewResult, setReviewResult] = useState<"correct" | "incorrect" | "manual" | "unanswered" | null>(null);
+  const [checkingAnswer, setCheckingAnswer] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [waitingSubmit, setWaitingSubmit] = useState(() => localStorage.getItem(pendingSubmitKey(token)) === "1");
   const offset = useRef(new Date(exam.serverNow).getTime() - Date.now());
@@ -620,6 +624,27 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
     }
   }, [onRetry]);
 
+  const q = exam.questions[idx] ?? exam.questions[0];
+  const startReview = useCallback(() => {
+    setConfirmOpen(false);
+    setIdx(0);
+    setReviewResult(null);
+    setReviewing(true);
+  }, []);
+
+  const validateReviewAnswer = useCallback(async () => {
+    if (!q || checkingAnswer) return;
+    setCheckingAnswer(true);
+    try {
+      const result = await fReviewAnswer({ data: { token, question_id: q.id } });
+      setReviewResult(result.result);
+    } catch (error) {
+      toast.error((error as Error).message || "Gagal memeriksa jawaban.");
+    } finally {
+      setCheckingAnswer(false);
+    }
+  }, [q, checkingAnswer, fReviewAnswer, token]);
+
   // debounce save on change + periodic save (also retries pending submit)
   useEffect(() => { const t = setTimeout(() => void flush(), 1200); return () => clearTimeout(t); }, [answers, flush]);
   useEffect(() => {
@@ -663,9 +688,8 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
 
   useExamGuard(!finished.current && !retrying, handleViolation, exam.exam.require_fullscreen);
 
-  const q = exam.questions[idx] ?? exam.questions[0];
-  const set = (value: Val) => { if (waitingSubmit || !q || locked.current) return; dirty.current.add(q.id); setKkmBlocked(false); setAnswers((a) => ({ ...a, [q.id]: { value, flagged: a[q.id]?.flagged ?? false } })); };
-  const toggleFlag = () => { if (waitingSubmit || !q || locked.current) return; dirty.current.add(q.id); setKkmBlocked(false); setAnswers((a) => ({ ...a, [q.id]: { value: a[q.id]?.value ?? null, flagged: !a[q.id]?.flagged } })); };
+  const set = (value: Val) => { if (reviewing || waitingSubmit || !q || locked.current) return; dirty.current.add(q.id); setKkmBlocked(false); setAnswers((a) => ({ ...a, [q.id]: { value, flagged: a[q.id]?.flagged ?? false } })); };
+  const toggleFlag = () => { if (reviewing || waitingSubmit || !q || locked.current) return; dirty.current.add(q.id); setKkmBlocked(false); setAnswers((a) => ({ ...a, [q.id]: { value: a[q.id]?.value ?? null, flagged: !a[q.id]?.flagged } })); };
   useEffect(() => {
     localStorage.setItem(bk, JSON.stringify(Object.fromEntries([...dirty.current].map((id) => [id, answers[id]]))));
     localStorage.setItem(allKey, JSON.stringify(answers));
@@ -702,7 +726,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
             </div>
           </div>
         )}
-        {kkmBlocked && (
+        {kkmBlocked && !reviewing && (
           <div className="border-t border-destructive bg-destructive/10 px-4 py-3 text-sm">
             <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
               <p className="flex items-start gap-2 text-destructive">
@@ -715,16 +739,16 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
           </div>
         )}
       </header>
-      <div className="mx-auto grid max-w-6xl gap-6 px-4 py-6 lg:grid-cols-[1fr_280px]">
+      <div className={reviewing ? "mx-auto max-w-6xl px-4 py-6" : "mx-auto grid max-w-6xl gap-6 px-4 py-6 lg:grid-cols-[1fr_280px]"}>
         <section className="rounded-2xl border bg-card p-5 md:p-8">
           <div className="mb-4 flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Checkbox checked={selected.has(q.id)} onCheckedChange={() => toggleSelect(q.id)} aria-label={`Pilih soal ${idx + 1}`} />
+              {!reviewing && <Checkbox checked={selected.has(q.id)} onCheckedChange={() => toggleSelect(q.id)} aria-label={`Pilih soal ${idx + 1}`} />}
               <span className="text-sm font-semibold text-primary">Soal {idx + 1} dari {exam.questions.length}</span>
             </div>
-            <div className="flex items-center gap-2">
+            {!reviewing && <div className="flex items-center gap-2">
               <Button variant={answers[q.id]?.flagged ? "default" : "outline"} size="sm" onClick={toggleFlag}><Flag className="h-4 w-4" /> Ragu-ragu</Button>
-            </div>
+            </div>}
           </div>
           <p className="whitespace-pre-wrap text-lg leading-relaxed">{q.prompt}</p>
           <QuestionMediaView media={q.media} label={`Media soal ${idx + 1}`} exam />
@@ -733,7 +757,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
               const sel = answers[q.id]?.value === o.i;
               return (
                 <div key={o.i} className={`min-w-0 rounded-lg border p-4 ${sel ? "border-primary bg-accent" : "bg-card"}`}>
-                  <Button variant="ghost" className="h-auto min-h-10 w-full justify-start whitespace-normal text-left" disabled={waitingSubmit} onClick={() => set(o.i)} aria-label={`Pilih jawaban ${String.fromCharCode(65 + k)}`} aria-pressed={sel}>
+                  <Button variant="ghost" className="h-auto min-h-10 w-full justify-start whitespace-normal text-left" disabled={reviewing || waitingSubmit} onClick={() => set(o.i)} aria-label={`Pilih jawaban ${String.fromCharCode(65 + k)}`} aria-pressed={sel}>
                     <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-sm font-bold ${sel ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>{String.fromCharCode(65 + k)}</span>
                     <span className="min-w-0 break-words">{o.text || `Pilihan ${String.fromCharCode(65 + k)}`}</span>
                   </Button>
@@ -744,21 +768,35 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
             {q.type === "bs" && (
               <div className="grid grid-cols-2 gap-3">
                 {[true, false].map((v) => (
-                  <Button key={String(v)} size="lg" variant={answers[q.id]?.value === v ? "default" : "outline"} onClick={() => set(v)}>{v ? "Benar" : "Salah"}</Button>
+                  <Button key={String(v)} size="lg" variant={answers[q.id]?.value === v ? "default" : "outline"} disabled={reviewing} onClick={() => set(v)}>{v ? "Benar" : "Salah"}</Button>
                 ))}
               </div>
             )}
-            {q.type === "isian" && <Input placeholder="Ketik jawaban…" maxLength={500} value={(answers[q.id]?.value as string) ?? ""} onChange={(e) => set(e.target.value)} />}
-            {q.type === "uraian" && <Textarea rows={8} placeholder="Tulis jawaban uraian…" maxLength={5000} value={(answers[q.id]?.value as string) ?? ""} onChange={(e) => set(e.target.value)} />}
+            {q.type === "isian" && <Input placeholder="Ketik jawaban…" maxLength={500} value={(answers[q.id]?.value as string) ?? ""} readOnly={reviewing} onChange={(e) => set(e.target.value)} />}
+            {q.type === "uraian" && <Textarea rows={8} placeholder="Tulis jawaban uraian…" maxLength={5000} value={(answers[q.id]?.value as string) ?? ""} readOnly={reviewing} onChange={(e) => set(e.target.value)} />}
           </div>
+          {reviewing && reviewResult && (
+            <div className={`mt-6 rounded-lg p-4 text-sm font-semibold ${reviewResult === "correct" ? "bg-success/10 text-success" : reviewResult === "incorrect" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground"}`} role="status">
+              {reviewResult === "correct" && "Jawabanmu benar."}
+              {reviewResult === "incorrect" && "Jawabanmu belum tepat. Kunci jawaban tidak ditampilkan."}
+              {reviewResult === "manual" && "Jawaban uraian akan diperiksa oleh guru."}
+              {reviewResult === "unanswered" && "Soal ini belum dijawab."}
+            </div>
+          )}
           <div className="mt-8 flex justify-between gap-2">
-            <Button variant="outline" disabled={idx === 0} onClick={() => setIdx(idx - 1)}><ChevronLeft className="h-4 w-4" /> Sebelumnya</Button>
-            {idx < exam.questions.length - 1
-              ? <Button onClick={() => setIdx(idx + 1)}>Berikutnya <ChevronRight className="h-4 w-4" /></Button>
-              : <Button onClick={() => setConfirmOpen(true)}><Send className="h-4 w-4" /> Kirim</Button>}
+            {!reviewing && <Button variant="outline" disabled={idx === 0} onClick={() => setIdx(idx - 1)}><ChevronLeft className="h-4 w-4" /> Sebelumnya</Button>}
+            {reviewing
+              ? reviewResult
+                ? idx < exam.questions.length - 1
+                  ? <Button className="ml-auto" onClick={() => { setIdx(idx + 1); setReviewResult(null); }}>Soal berikutnya <ChevronRight className="h-4 w-4" /></Button>
+                  : <Button className="ml-auto" onClick={handleKerjakanUlang}>Kerjakan Ulang</Button>
+                : <Button className="ml-auto" onClick={validateReviewAnswer} disabled={checkingAnswer}>{checkingAnswer ? "Memeriksa…" : "Validasi Jawaban"}</Button>
+              : idx < exam.questions.length - 1
+                ? <Button onClick={() => setIdx(idx + 1)}>Berikutnya <ChevronRight className="h-4 w-4" /></Button>
+                : <Button onClick={() => setConfirmOpen(true)}><Send className="h-4 w-4" /> Kirim</Button>}
           </div>
         </section>
-        <aside className="h-fit rounded-2xl border bg-card p-4 lg:sticky lg:top-24">
+        {!reviewing && <aside className="h-fit rounded-2xl border bg-card p-4 lg:sticky lg:top-24">
           <p className="mb-3 text-sm font-semibold">Navigasi soal</p>
           <div className="grid grid-cols-6 gap-2 lg:grid-cols-5">
             {exam.questions.map((x, i) => {
@@ -774,7 +812,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
             <p><span className="mr-1 inline-block h-3 w-3 rounded bg-muted align-middle" />Belum dijawab</p>
           </div>
           <Button className="mt-4 w-full" onClick={() => setConfirmOpen(true)} disabled={submitting}><Send className="h-4 w-4" /> {waitingSubmit ? "Menunggu koneksi…" : "Kirim Jawaban"}</Button>
-        </aside>
+        </aside>}
       </div>
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
@@ -787,7 +825,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
               {kkmResult
                 ? kkmResult.passed
                   ? `Nilai kamu ${kkmResult.score} telah mencapai KKM ${kkmResult.kkm}. Silakan kirim nilai.`
-                  : `Nilai kamu ${kkmResult.score} masih di bawah KKM ${kkmResult.kkm}. Klik "Kerjakan Ulang" untuk mengulang ujian.`
+                  : `Nilai kamu ${kkmResult.score} masih di bawah KKM ${kkmResult.kkm}. Tinjau jawaban satu per satu sebelum mengulang ujian.`
                 : unanswered > 0
                   ? `Masih ada ${unanswered} soal belum dijawab. `
                   : "Semua soal sudah dijawab. "}
@@ -800,7 +838,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
             {kkmResult ? kkmResult.passed ? (
               <AlertDialogAction onClick={handleKirimNilai} disabled={submitting || checkingKKM}>{submitting || checkingKKM ? "Mengirim…" : "Kirim Nilai"}</AlertDialogAction>
             ) : (
-              <AlertDialogAction onClick={handleKerjakanUlang}>Kerjakan Ulang</AlertDialogAction>
+              <AlertDialogAction onClick={startReview}>Kunci Jawaban</AlertDialogAction>
             ) : (
               <AlertDialogAction onClick={doSubmit} disabled={submitting || checkingKKM}>{submitting || checkingKKM ? "Memeriksa nilai…" : "Ya, kirim"}</AlertDialogAction>
             )}

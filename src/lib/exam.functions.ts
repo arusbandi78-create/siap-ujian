@@ -422,6 +422,62 @@ export const checkKKM = createServerFn({ method: "POST" })
     return { score, kkm, passed: score >= kkm };
   });
 
+export const reviewAnswer = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) => tokenSchema.extend({ question_id: z.string().uuid() }).parse(d))
+  .handler(async ({ data }) => {
+    const { db, a } = await loadAttempt(data.token);
+    await finalizeIfExpired(db, a);
+    if (a.status !== "in_progress" || !a.exams.require_kkm) {
+      throw new Error("Tinjauan jawaban tidak tersedia.");
+    }
+
+    const { error: gradeError } = await db.rpc("grade_attempt", { _attempt: a.id });
+    if (gradeError) throw new Error("Gagal memvalidasi jawaban.");
+    const { data: fresh, error: scoreError } = await db
+      .from("attempts")
+      .select("score")
+      .eq("id", a.id)
+      .single();
+    if (scoreError) throw new Error("Gagal memeriksa nilai ujian.");
+
+    let kkm = Number(a.exams.kkm ?? 0);
+    const { data: examStudent, error: examStudentError } = await db
+      .from("exam_students")
+      .select("kkm")
+      .eq("exam_id", a.exam_id)
+      .eq("student_id", a.student_id)
+      .maybeSingle();
+    if (examStudentError) throw new Error("Gagal memeriksa batas nilai ujian.");
+    if (examStudent?.kkm != null) kkm = Number(examStudent.kkm);
+    if (Number(fresh?.score ?? 0) >= kkm) {
+      throw new Error("Tinjauan jawaban tidak tersedia untuk nilai yang sudah mencapai KKM.");
+    }
+
+    if (!(a.question_order as string[]).includes(data.question_id)) {
+      throw new Error("Soal tidak ditemukan dalam ujian ini.");
+    }
+    const { data: question, error: questionError } = await db
+      .from("questions")
+      .select("type")
+      .eq("id", data.question_id)
+      .eq("teacher_id", a.exams.teacher_id)
+      .maybeSingle();
+    if (questionError) throw new Error("Gagal memuat status soal.");
+    if (!question) throw new Error("Soal tidak ditemukan dalam ujian ini.");
+
+    const { data: answer, error: answerError } = await db
+      .from("answers")
+      .select("value, is_correct")
+      .eq("attempt_id", a.id)
+      .eq("question_id", data.question_id)
+      .maybeSingle();
+    if (answerError) throw new Error("Gagal memuat status jawaban.");
+    if (!answer || answer.value == null) return { result: "unanswered" as const };
+    if (question.type === "uraian") return { result: "manual" as const };
+    if (answer.is_correct == null) throw new Error("Jawaban belum dapat divalidasi.");
+    return { result: answer.is_correct ? ("correct" as const) : ("incorrect" as const) };
+  });
+
 export const resetAttempt = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => tokenSchema.parse(d))
   .handler(async ({ data }) => {
