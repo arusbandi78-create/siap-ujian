@@ -123,7 +123,16 @@ export const getExamInfo = createServerFn({ method: "POST" })
       .from("exam_questions")
       .select("question_id", { count: "exact", head: true })
       .eq("exam_id", a.exam_id);
-    const total = a.exams.question_count ? Math.min(a.exams.question_count, count ?? 0) : (count ?? 0);
+    // Gunakan jumlah soal per-siswa jika di-override, fallback ke jumlah soal ujian global.
+    let studentQCount = a.exams.question_count;
+    const { data: esQ } = await db
+      .from("exam_students")
+      .select("question_count")
+      .eq("exam_id", a.exam_id)
+      .eq("student_id", a.student_id)
+      .maybeSingle();
+    if (esQ?.question_count != null) studentQCount = Number(esQ.question_count);
+    const total = studentQCount ? Math.min(studentQCount, count ?? 0) : (count ?? 0);
     return {
       status: status as "ready" | "in_progress" | "suspended" | "submitted",
       serverNow: new Date().toISOString(),
@@ -141,6 +150,15 @@ export const startExam = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { db, a } = await loadAttempt(data.token);
     const e = a.exams;
+    // Gunakan jumlah soal per-siswa jika di-override, fallback ke jumlah soal ujian global.
+    let studentQCount = e.question_count;
+    const { data: esQ } = await db
+      .from("exam_students")
+      .select("question_count")
+      .eq("exam_id", a.exam_id)
+      .eq("student_id", a.student_id)
+      .maybeSingle();
+    if (esQ?.question_count != null) studentQCount = Number(esQ.question_count);
     if (a.status === "in_progress" && !a.resume_allowed) {
       const { lockExamExit } = await import("./exam-exit.server");
       await lockExamExit(data.token, "page_exit", a.resume_version);
@@ -156,7 +174,7 @@ export const startExam = createServerFn({ method: "POST" })
       if (now < new Date(e.start_at).getTime()) throw new Error("Ujian belum dimulai. Tunggu sesuai jadwal.");
       if (now >= new Date(e.end_at).getTime()) throw new Error("Jadwal ujian sudah berakhir.");
       const eq = await readAllRows((from, to) => db.from("exam_questions").select("question_id, position").eq("exam_id", e.id).order("position").order("question_id").range(from, to));
-      const ids = selectExamQuestions(eq.map((r: any) => r.question_id), e.question_count, e.shuffle_questions, a.id);
+      const ids = selectExamQuestions(eq.map((r: any) => r.question_id), studentQCount, e.shuffle_questions, a.id);
       const deadline = Math.min(now + e.duration_minutes * 60000, new Date(e.end_at).getTime());
       const { data: upd } = await db
         .from("attempts")

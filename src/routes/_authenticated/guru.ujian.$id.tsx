@@ -50,6 +50,7 @@ function ExamEditor() {
   const [allowedClasses, setAllowedClasses] = useState<string[]>([]);
   const [allowedStudents, setAllowedStudents] = useState<string[]>([]);
   const [perStudentKkm, setPerStudentKkm] = useState<Record<string, number>>({});
+  const [perStudentQuestionCount, setPerStudentQuestionCount] = useState<Record<string, number>>({});
   const [studentsToDelete, setStudentsToDelete] = useState<Set<string>>(new Set());
 
   const { data } = useQuery({
@@ -77,7 +78,7 @@ function ExamEditor() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("exam_students")
-        .select("student_id, kkm")
+        .select("student_id, kkm, question_count")
         .eq("exam_id", id);
       if (error) throw error;
       return data ?? [];
@@ -85,15 +86,17 @@ function ExamEditor() {
   });
   useEffect(() => { if (data) setE(data.exam); }, [data]);
   useEffect(() => {
-    if (examStudents) {
-      setAllowedStudents(examStudents.map((r) => r.student_id));
-      const kkmMap: Record<string, number> = {};
-      examStudents.forEach((r) => {
-        kkmMap[r.student_id] = r.kkm ?? e.kkm ?? 75;
-      });
-      setPerStudentKkm(kkmMap);
-    }
-  }, [examStudents, e?.kkm]);
+    if (!e || !examStudents) return;
+    setAllowedStudents(examStudents.map((r) => r.student_id));
+    const kkmMap: Record<string, number> = {};
+    const qCountMap: Record<string, number> = {};
+    examStudents.forEach((r) => {
+      kkmMap[r.student_id] = r.kkm ?? e.kkm ?? 75;
+      qCountMap[r.student_id] = r.question_count ?? e.question_count ?? 1;
+    });
+    setPerStudentKkm(kkmMap);
+    setPerStudentQuestionCount(qCountMap);
+  }, [examStudents, e?.kkm, e?.question_count]);
   useEffect(() => { if (e?.allowed_classes) setAllowedClasses(e.allowed_classes); }, [e]);
 
   if (!e || !data) return <p className="text-muted-foreground">Memuat…</p>;
@@ -155,6 +158,7 @@ function ExamEditor() {
         exam_id: id,
         student_id,
         kkm: perStudentKkm[student_id] ?? null,
+        question_count: perStudentQuestionCount[student_id] ?? null,
       }));
       const { error: esError } = await supabase.from("exam_students").insert(rows);
       if (esError) { toast.error(esError.message); return; }
@@ -392,6 +396,7 @@ function ExamEditor() {
             <div className="max-h-96 overflow-y-auto">
               {studentsData?.map((s) => {
                 const studentKkm = perStudentKkm[s.id] ?? e.kkm ?? 75;
+                const studentQCount = perStudentQuestionCount[s.id] ?? e.question_count ?? 1;
                 const isSelectedForDelete = studentsToDelete.has(s.id);
                 return (
                   <label key={s.id} className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50">
@@ -420,6 +425,19 @@ function ExamEditor() {
                           const v = Number(x.target.value);
                           if (!isNaN(v)) {
                             setPerStudentKkm({ ...perStudentKkm, [s.id]: v });
+                          }
+                        }}
+                        className="w-20 h-8 text-xs"
+                      />
+                      <Label className="text-xs text-muted-foreground">Jumlah soal</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        value={studentQCount}
+                        onChange={(x) => {
+                          const v = Number(x.target.value);
+                          if (!isNaN(v) && v >= 1) {
+                            setPerStudentQuestionCount({ ...perStudentQuestionCount, [s.id]: v });
                           }
                         }}
                         className="w-20 h-8 text-xs"
