@@ -20,6 +20,18 @@ export function filterStudentsForExam<T extends { id: string; class_name: string
   );
 }
 
+export function updateAllowedStudentIdsForQuestionCounts(
+  studentIds: string[],
+  updates: { studentId: string; questionCount: number }[],
+): string[] {
+  const next = new Set(studentIds);
+  for (const { studentId, questionCount } of updates) {
+    if (questionCount === 0) next.delete(studentId);
+    else next.add(studentId);
+  }
+  return [...next];
+}
+
 export function parseQuestionCountImport(
   rows: unknown[][],
   students: { id: string; full_name: string; class_name: string | null }[],

@@ -15,7 +15,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { parseQuestionCountImport, readAllRows } from "@/lib/exam-rules";
+import {
+  parseQuestionCountImport,
+  readAllRows,
+  updateAllowedStudentIdsForQuestionCounts,
+} from "@/lib/exam-rules";
 import { fromLocalInput, toLocalInput, typeLabel } from "@/lib/labels";
 
 export const Route = createFileRoute("/_authenticated/guru/ujian/$id")({ head: () => ({ meta: [{ title: "Pengaturan Ujian — SiapUjian" }, { name: "description", content: "Atur jumlah soal, pengacakan dan keamanan ujian." }, { property: "og:title", content: "Pengaturan Ujian — SiapUjian" }, { property: "og:description", content: "Atur jumlah soal, pengacakan dan keamanan ujian." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" }] }), component: ExamEditor });
@@ -226,14 +230,7 @@ function ExamEditor() {
         });
         return next;
       });
-      setAllowedStudents((current) => {
-        const next = new Set(current);
-        result.updates.forEach(({ studentId, questionCount }) => {
-          if (questionCount === 0) next.delete(studentId);
-          else next.add(studentId);
-        });
-        return [...next];
-      });
+      setAllowedStudents((current) => updateAllowedStudentIdsForQuestionCounts(current, result.updates));
       toast.success(
         `${studentIds.length} pengaturan jumlah soal diimpor. Siswa dengan jumlah 0 tidak diikutkan dalam ujian.`,
       );
@@ -552,6 +549,11 @@ function ExamEditor() {
                           const v = Number(raw);
                           if (raw !== "" && Number.isSafeInteger(v) && v >= 0) {
                             setPerStudentQuestionCount({ ...perStudentQuestionCount, [s.id]: v });
+                            setAllowedStudents((current) =>
+                              updateAllowedStudentIdsForQuestionCounts(current, [
+                                { studentId: s.id, questionCount: v },
+                              ]),
+                            );
                           }
                         }}
                         className="w-20 h-8 text-xs"

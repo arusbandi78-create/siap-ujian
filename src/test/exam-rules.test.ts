@@ -6,6 +6,7 @@ import {
   parseQuestionCountImport,
   readAllRows,
   selectExamQuestions,
+  updateAllowedStudentIdsForQuestionCounts,
 } from "@/lib/exam-rules";
 import { useExamGuard } from "@/hooks/use-exam-guard";
 
@@ -50,6 +51,14 @@ describe("Exam rules", () => {
     ];
 
     expect(filterStudentsForExam(students, false, null, new Set())).toEqual(students);
+  });
+  it("selects students with positive question overrides and excludes zero-question students", () => {
+    expect(
+      updateAllowedStudentIdsForQuestionCounts(["legacy", "student"], [
+        { studentId: "new", questionCount: 3 },
+        { studentId: "legacy", questionCount: 0 },
+      ]),
+    ).toEqual(["student", "new"]);
   });
   it("imports question counts by exact student name and class", () => {
     const result = parseQuestionCountImport(
