@@ -386,7 +386,13 @@ export const getResult = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { db, a } = await loadAttempt(data.token);
     await finalizeIfExpired(db, a);
-    const base = { status: a.status as string, title: a.exams.title as string, student: a.students.full_name as string, submitted_at: a.submitted_at as string | null };
+    const base = {
+      status: a.status as string,
+      title: a.exams.title as string,
+      student: a.students.full_name as string,
+      submitted_at: a.submitted_at as string | null,
+      require_kkm: Boolean(a.exams.require_kkm),
+    };
     if (a.status !== "submitted" || !a.exams.show_results) return { ...base, visible: false as const };
     const { data: fresh } = await db.from("attempts").select("score").eq("id", a.id).single();
     const score = Number(fresh?.score ?? 0);
