@@ -52,6 +52,7 @@ function ExamEditor() {
   const [perStudentKkm, setPerStudentKkm] = useState<Record<string, number>>({});
   const [perStudentQuestionCount, setPerStudentQuestionCount] = useState<Record<string, number>>({});
   const [studentsToDelete, setStudentsToDelete] = useState<Set<string>>(new Set());
+  const [addStudentId, setAddStudentId] = useState<string>("");
 
   const { data } = useQuery({
     queryKey: ["exam", id],
@@ -116,6 +117,20 @@ function ExamEditor() {
     setStudentsToDelete(prev => { const next = new Set(prev); next.delete(studentId); return next; });
     qc.invalidateQueries({ queryKey: ["exam_students", id] });
     toast.success("Siswa dihapus dari ujian");
+  }
+
+  async function addStudent(studentId: string) {
+    if (!e || !studentId || allowedStudents.includes(studentId)) return;
+    const { error } = await supabase
+      .from("exam_students")
+      .insert({ exam_id: id, student_id: studentId, kkm: null, question_count: null });
+    if (error) { toast.error(error.message); return; }
+    setAllowedStudents(prev => [...prev, studentId]);
+    setPerStudentKkm(prev => ({ ...prev, [studentId]: e.kkm ?? 75 }));
+    setPerStudentQuestionCount(prev => ({ ...prev, [studentId]: e.question_count ?? 1 }));
+    setAddStudentId("");
+    qc.invalidateQueries({ queryKey: ["exam_students", id] });
+    toast.success("Siswa ditambahkan ke ujian");
   }
 
   async function bulkDelete() {
@@ -371,6 +386,28 @@ function ExamEditor() {
             </div>
             <p className="mb-4 text-sm text-muted-foreground">Tambahkan siswa individu yang boleh mengikuti ujian ini (meski tidak di kelas yang diizinkan).</p>
 
+            {/* Add student dropdown */}
+            <div className="mb-4 flex gap-2 items-end">
+              <select
+                value={addStudentId}
+                onChange={(e) => setAddStudentId(e.target.value)}
+                className="flex-1 border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+              >
+                <option value="">+ Tambah siswa</option>
+                {studentsData
+                  ?.filter((s) => !allowedStudents.includes(s.id))
+                  ?.filter((s) => allowedClasses.length === 0 || allowedClasses.includes(s.class_name || ""))
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.full_name} ({s.class_name || "—"})
+                    </option>
+                  ))}
+              </select>
+              <Button onClick={() => addStudent(addStudentId)} disabled={!addStudentId} className="px-4">
+                Tambah
+              </Button>
+            </div>
+
             {/* Bulk delete controls */}
             {studentsToDelete.size > 0 && (
               <div className="mb-3 flex items-center gap-2 rounded-lg border border-destructive/50 bg-destructive/5 p-2">
@@ -378,10 +415,10 @@ function ExamEditor() {
                   type="checkbox"
                   checked={studentsToDelete.size > 0}
                   onChange={() => {
-                    if (studentsToDelete.size === studentsData?.length) {
+                    if (studentsToDelete.size === allowedStudents.length) {
                       setStudentsToDelete(new Set());
                     } else {
-                      setStudentsToDelete(new Set(studentsData?.map((s) => s.id) ?? []));
+                      setStudentsToDelete(new Set(allowedStudents));
                     }
                   }}
                   className="h-4 w-4 accent-destructive"
@@ -395,7 +432,7 @@ function ExamEditor() {
 
             <div className="max-h-96 overflow-y-auto">
               {studentsData
-                ?.filter((s) => allowedClasses.length === 0 || allowedClasses.includes(s.class_name || ""))
+                ?.filter((s) => allowedStudents.includes(s.id))
                 .map((s) => {
                 const studentKkm = perStudentKkm[s.id] ?? e.kkm ?? 75;
                 const studentQCount = perStudentQuestionCount[s.id] ?? e.question_count ?? 1;
@@ -457,7 +494,7 @@ function ExamEditor() {
                   </label>
                 );
               })}
-              {(!studentsData || studentsData.length === 0) && <p className="text-sm text-muted-foreground">Belum ada data siswa. <a href="/guru/siswa" className="text-primary">Tambah siswa</a></p>}
+              {(!studentsData || allowedStudents.length === 0) && <p className="text-sm text-muted-foreground">Belum ada siswa khusus. Pilih siswa dari dropdown di atas.</p>}
             </div>
           </div>
         </TabsContent>
