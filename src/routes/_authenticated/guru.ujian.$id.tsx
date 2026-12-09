@@ -394,7 +394,9 @@ function ExamEditor() {
             )}
 
             <div className="max-h-96 overflow-y-auto">
-              {studentsData?.map((s) => {
+              {studentsData
+                ?.filter((s) => allowedClasses.length === 0 || allowedClasses.includes(s.class_name || ""))
+                .map((s) => {
                 const studentKkm = perStudentKkm[s.id] ?? e.kkm ?? 75;
                 const studentQCount = perStudentQuestionCount[s.id] ?? e.question_count ?? 1;
                 const isSelectedForDelete = studentsToDelete.has(s.id);
