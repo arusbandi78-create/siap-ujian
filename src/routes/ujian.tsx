@@ -477,13 +477,6 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
       return next;
     });
   };
-  const toggleSelectAll = () => {
-    setKkmBlocked(false);
-    if (selected.size === exam.questions.length) setSelected(new Set());
-    else setSelected(new Set(exam.questions.map((x) => x.id)));
-  };
-  const isSelectAll = exam.questions.length > 0 && selected.size === exam.questions.length;
-
   const [online, setOnline] = useState(() => navigator.onLine);
   const [syncing, setSyncing] = useState(false);
   const [pending, setPending] = useState(dirty.current.size);
@@ -726,7 +719,6 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
               <span className="text-sm font-semibold text-primary">Soal {idx + 1} dari {exam.questions.length}</span>
             </div>
             <div className="flex items-center gap-2">
-              <Button size="sm" variant={isSelectAll ? "default" : "outline"} onClick={toggleSelectAll} disabled={exam.questions.length === 0}>{isSelectAll ? "Pilih Tidak Semua" : "Pilih Semua"}</Button>
               <Button variant={answers[q.id]?.flagged ? "default" : "outline"} size="sm" onClick={toggleFlag}><Flag className="h-4 w-4" /> Ragu-ragu</Button>
             </div>
           </div>
