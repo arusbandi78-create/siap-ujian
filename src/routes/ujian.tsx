@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Clock, Flag, ChevronLeft, ChevronRight, ShieldAlert, WifiOff, Maximize, Send } from "lucide-react";
+import { Clock, Flag, ChevronLeft, ChevronRight, ShieldAlert, WifiOff, Maximize, Send, AlertTriangle } from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -354,6 +354,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const toggleSelect = (id: string) => {
+    setKkmBlocked(false);
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -362,6 +363,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
     });
   };
   const toggleSelectAll = () => {
+    setKkmBlocked(false);
     if (selected.size === exam.questions.length) setSelected(new Set());
     else setSelected(new Set(exam.questions.map((x) => x.id)));
   };
@@ -373,6 +375,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [kkmBlocked, setKkmBlocked] = useState(false);
   const [waitingSubmit, setWaitingSubmit] = useState(() => localStorage.getItem(pendingSubmitKey(token)) === "1");
   const offset = useRef(new Date(exam.serverNow).getTime() - Date.now());
   const deadline = new Date(exam.deadline_at).getTime();
@@ -444,6 +447,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
           localStorage.removeItem(pendingSubmitKey(token));
           setWaitingSubmit(false);
           setSubmitting(false);
+          setKkmBlocked(true);
           toast.error(message);
           return;
         }
@@ -502,8 +506,8 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
   useExamGuard(!finished.current, handleViolation, exam.exam.require_fullscreen);
 
   const q = exam.questions[idx] ?? exam.questions[0];
-  const set = (value: Val) => { if (waitingSubmit || !q || locked.current) return; dirty.current.add(q.id); setAnswers((a) => ({ ...a, [q.id]: { value, flagged: a[q.id]?.flagged ?? false } })); };
-  const toggleFlag = () => { if (waitingSubmit || !q || locked.current) return; dirty.current.add(q.id); setAnswers((a) => ({ ...a, [q.id]: { value: a[q.id]?.value ?? null, flagged: !a[q.id]?.flagged } })); };
+  const set = (value: Val) => { if (waitingSubmit || !q || locked.current) return; dirty.current.add(q.id); setKkmBlocked(false); setAnswers((a) => ({ ...a, [q.id]: { value, flagged: a[q.id]?.flagged ?? false } })); };
+  const toggleFlag = () => { if (waitingSubmit || !q || locked.current) return; dirty.current.add(q.id); setKkmBlocked(false); setAnswers((a) => ({ ...a, [q.id]: { value: a[q.id]?.value ?? null, flagged: !a[q.id]?.flagged } })); };
   useEffect(() => {
     localStorage.setItem(bk, JSON.stringify(Object.fromEntries([...dirty.current].map((id) => [id, answers[id]]))));
     localStorage.setItem(allKey, JSON.stringify(answers));
@@ -537,6 +541,18 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
                 </span>
               </p>
               <OfflineHelp compact />
+            </div>
+          </div>
+        )}
+        {kkmBlocked && (
+          <div className="border-t border-destructive bg-destructive/10 px-4 py-3 text-sm">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
+              <p className="flex items-start gap-2 text-destructive">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  <b>Nilai belum mencapai KKM.</b> Periksa kembali jawabanmu, lalu coba kirim lagi. Nilai akan dicek saat mengirim.
+                </span>
+              </p>
             </div>
           </div>
         )}
