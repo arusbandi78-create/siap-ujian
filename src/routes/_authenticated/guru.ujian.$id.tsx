@@ -52,6 +52,7 @@ function ExamEditor() {
   const [perStudentKkm, setPerStudentKkm] = useState<Record<string, number>>({});
   const [perStudentQuestionCount, setPerStudentQuestionCount] = useState<Record<string, number>>({});
   const [studentsToDelete, setStudentsToDelete] = useState<Set<string>>(new Set());
+  const [deletedStudentIds, setDeletedStudentIds] = useState<Set<string>>(new Set());
 
   const { data } = useQuery({
     queryKey: ["exam", id],
@@ -114,6 +115,7 @@ function ExamEditor() {
     const { [studentId]: _, ...restKkm } = perStudentKkm;
     setPerStudentKkm(restKkm);
     setStudentsToDelete(prev => { const next = new Set(prev); next.delete(studentId); return next; });
+    setDeletedStudentIds(prev => { const next = new Set(prev); next.add(studentId); return next; });
     qc.invalidateQueries({ queryKey: ["exam_students", id] });
     toast.success("Siswa dihapus dari ujian");
   }
@@ -395,7 +397,8 @@ function ExamEditor() {
 
             <div className="max-h-96 overflow-y-auto">
               {studentsData
-                ?.filter((s) => allowedStudents.includes(s.id))
+                ?.filter((s) => allowedClasses.length === 0 || allowedClasses.includes(s.class_name || ""))
+                ?.filter((s) => !deletedStudentIds.has(s.id))
                 .map((s) => {
                 const studentKkm = perStudentKkm[s.id] ?? e.kkm ?? 75;
                 const studentQCount = perStudentQuestionCount[s.id] ?? e.question_count ?? 1;
