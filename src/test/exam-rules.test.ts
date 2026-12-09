@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
-import { batches, readAllRows, selectExamQuestions } from "@/lib/exam-rules";
+import { batches, filterStudentsForExam, readAllRows, selectExamQuestions } from "@/lib/exam-rules";
 import { useExamGuard } from "@/hooks/use-exam-guard";
 
 describe("Exam rules", () => {
@@ -25,6 +25,26 @@ describe("Exam rules", () => {
   it("requires an explicit count and sufficient selected questions", () => {
     expect(() => selectExamQuestions(bank, null, true, "a")).toThrow();
     expect(() => selectExamQuestions(["q1"], 2, true, "a")).toThrow();
+  });
+  it("filters the login list to allowed classes and explicitly assigned students", () => {
+    const students = [
+      { id: "xi", full_name: "Siswa XI", class_name: "XI DPIB" },
+      { id: "x", full_name: "Siswa X", class_name: "X DPIB" },
+      { id: "special", full_name: "Siswa Khusus", class_name: "X DPIB" },
+    ];
+
+    expect(filterStudentsForExam(students, true, ["XI DPIB"], new Set(["special"]))).toEqual([
+      students[0],
+      students[2],
+    ]);
+  });
+  it("keeps all students when class restrictions are disabled", () => {
+    const students = [
+      { id: "xi", full_name: "Siswa XI", class_name: "XI DPIB" },
+      { id: "x", full_name: "Siswa X", class_name: "X DPIB" },
+    ];
+
+    expect(filterStudentsForExam(students, false, null, new Set())).toEqual(students);
   });
   it("detects forced page exit", () => {
     const onExit = vi.fn();

@@ -147,6 +147,7 @@ function ExamEditor() {
     setSaving(true);
     const { error } = await supabase.from("exams").update({
       ...p.data,
+      allowed_classes: allowedClasses.length > 0 ? allowedClasses : null,
       shuffle_questions: e.shuffle_questions, shuffle_options: e.shuffle_options, show_results: e.show_results,
       is_active: e.is_active, require_fullscreen: e.require_fullscreen, violation_action: "suspend", max_violations: 1,
     }).eq("id", id);

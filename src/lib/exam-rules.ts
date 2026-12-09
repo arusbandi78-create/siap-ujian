@@ -1,6 +1,23 @@
 export const BANK_PAGE_SIZE = 500;
 export const ANSWER_BATCH_SIZE = 200;
 
+export function filterStudentsForExam<T extends { id: string; class_name: string | null }>(
+  students: T[],
+  restrictToClasses: boolean,
+  allowedClasses: string[] | null,
+  individuallyAllowedIds: ReadonlySet<string>,
+): T[] {
+  const unrestricted = !restrictToClasses && allowedClasses === null;
+  return students.filter(
+    (student) =>
+      unrestricted ||
+      (restrictToClasses &&
+        allowedClasses !== null &&
+        allowedClasses.includes(student.class_name ?? "")) ||
+      individuallyAllowedIds.has(student.id),
+  );
+}
+
 export function seededShuffle<T>(arr: T[], seed: string): T[] {
   let h = 2166136261;
   for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);

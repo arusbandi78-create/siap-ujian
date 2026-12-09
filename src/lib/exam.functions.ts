@@ -1,6 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { batches, readAllRows, seededShuffle, selectExamQuestions } from "./exam-rules";
+import {
+  batches,
+  filterStudentsForExam,
+  readAllRows,
+  seededShuffle,
+  selectExamQuestions,
+} from "./exam-rules";
 import { MEDIA_BUCKET, parseMedia, type PlayableMedia } from "./question-media";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -108,10 +114,45 @@ export const getStudentsByCode = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ code: z.string().trim().min(4).max(12) }).parse(d))
   .handler(async ({ data }) => {
     const db = await getAdmin();
-    const { data: exam } = await db.from("exams").select("teacher_id").eq("code", data.code.toUpperCase()).eq("is_active", true).maybeSingle();
-    if (!exam) return { ok: false as const, message: "Kode ujian tidak ditemukan.", students: [] as { full_name: string; class_name: string }[] };
-    const { data: students } = await db.from("students").select("full_name, class_name").eq("teacher_id", exam.teacher_id).order("full_name");
-    return { ok: true as const, students: (students ?? []) as { full_name: string; class_name: string }[] };
+    const { data: exam, error: examError } = await db
+      .from("exams")
+      .select("id, teacher_id, restrict_to_classes, allowed_classes")
+      .eq("code", data.code.toUpperCase())
+      .eq("is_active", true)
+      .maybeSingle();
+    if (examError) throw new Error("Gagal memuat ujian.");
+    if (!exam) {
+      return {
+        ok: false as const,
+        message: "Kode ujian tidak ditemukan.",
+        students: [] as { full_name: string; class_name: string }[],
+      };
+    }
+    const [
+      { data: students, error: studentsError },
+      { data: individualRows, error: individualError },
+    ] = await Promise.all([
+      db
+        .from("students")
+        .select("id, full_name, class_name")
+        .eq("teacher_id", exam.teacher_id)
+        .order("full_name"),
+      db.from("exam_students").select("student_id").eq("exam_id", exam.id),
+    ]);
+    if (studentsError || individualError) throw new Error("Gagal memuat daftar siswa.");
+    const allowedStudentIds = new Set(
+      (individualRows ?? []).map((row: { student_id: string }) => row.student_id),
+    );
+    const eligibleStudents = filterStudentsForExam(
+      students ?? [],
+      Boolean(exam.restrict_to_classes),
+      exam.allowed_classes,
+      allowedStudentIds,
+    );
+    return {
+      ok: true as const,
+      students: eligibleStudents.map(({ full_name, class_name }) => ({ full_name, class_name })),
+    };
   });
 
 export const getExamInfo = createServerFn({ method: "POST" })
