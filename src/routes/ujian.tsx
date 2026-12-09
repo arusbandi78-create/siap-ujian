@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { getExamInfo, logViolation, resumeExamAfterWarning, saveAnswers, startExam, submitExam } from "@/lib/exam.functions";
+import { getExamInfo, checkKKM, logViolation, resumeExamAfterWarning, resetAttempt, saveAnswers, startExam, submitExam } from "@/lib/exam.functions";
 import { studentSession, backupKey, examCacheKey, pendingSubmitKey, clearExamCache, exitLockKey, activeExamKey } from "@/lib/student-session";
 import { OfflineHelp, SyncStatus } from "@/components/OfflineHelp";
 import { useExamGuard, enterFullscreen, exitFullscreen, type ViolationType } from "@/hooks/use-exam-guard";
@@ -337,6 +337,8 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
   const fSave = useServerFn(saveAnswers);
   const fViolation = useServerFn(logViolation);
   const fSubmit = useServerFn(submitExam);
+  const fCheckKKM = useServerFn(checkKKM);
+  const fResetAttempt = useServerFn(resetAttempt);
   const bk = backupKey(token);
   const allKey = bk + "_all";
 
@@ -376,6 +378,8 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [kkmBlocked, setKkmBlocked] = useState(false);
+  const [kkmResult, setKkmResult] = useState<{ score: number; kkm: number; passed: boolean } | null>(null);
+  const [checkingKKM, setCheckingKKM] = useState(false);
   const [waitingSubmit, setWaitingSubmit] = useState(() => localStorage.getItem(pendingSubmitKey(token)) === "1");
   const offset = useRef(new Date(exam.serverNow).getTime() - Date.now());
   const deadline = new Date(exam.deadline_at).getTime();
@@ -430,29 +434,56 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
   const doSubmit = useCallback(async () => {
     if (finished.current || locked.current) return;
     setSubmitting(true);
+    try {
+      const ok = await flush();
+      if (!ok) throw new TypeError("network");
+      if (exam.exam.require_kkm) {
+        setCheckingKKM(true);
+        const res = await fCheckKKM({ data: { token } });
+        setCheckingKKM(false);
+        setKkmResult(res);
+        setConfirmOpen(true);
+        return;
+      }
+      localStorage.setItem(pendingSubmitKey(token), "1");
+      setWaitingSubmit(true);
+      for (let i = 0; i < 3; i++) {
+        try {
+          await fSubmit({ data: { token } });
+          finish();
+          return;
+        } catch (e) {
+          if (i === 2 || !navigator.onLine) {
+            if (!(e instanceof TypeError) && navigator.onLine) toast.error((e as Error).message);
+            else toast.info("Belum ada koneksi. Jawaban aman di perangkat dan akan dikirim otomatis saat internet kembali.");
+            setSubmitting(false);
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+      }
+    } catch (e) {
+      setSubmitting(false);
+      toast.error((e as Error).message);
+    } finally {
+      if (!exam.exam.require_kkm) setSubmitting(false);
+    }
+  }, [flush, fCheckKKM, fSubmit, token, exam.exam.require_kkm, finish]);
+
+  const handleKirimNilai = useCallback(async () => {
+    setSubmitting(true);
+    setConfirmOpen(false);
+    setKkmResult(null);
     localStorage.setItem(pendingSubmitKey(token), "1");
     setWaitingSubmit(true);
     for (let i = 0; i < 3; i++) {
       try {
-        const ok = await flush();
-        if (!ok) throw new TypeError("network");
         await fSubmit({ data: { token } });
         finish();
         return;
       } catch (e) {
-        const message = (e as Error)?.message ?? "";
-        // Blokir KKM dari server: hentikan percobaan kirim, tunggu siswa
-        // memperbaiki jawaban atau verifikasi dari guru.
-        if (message.includes("di bawah KKM")) {
-          localStorage.removeItem(pendingSubmitKey(token));
-          setWaitingSubmit(false);
-          setSubmitting(false);
-          setKkmBlocked(true);
-          toast.error(message);
-          return;
-        }
         if (i === 2 || !navigator.onLine) {
-          if (!(e instanceof TypeError) && navigator.onLine) toast.error(message);
+          if (!(e instanceof TypeError) && navigator.onLine) toast.error((e as Error).message);
           else toast.info("Belum ada koneksi. Jawaban aman di perangkat dan akan dikirim otomatis saat internet kembali.");
           setSubmitting(false);
           return;
@@ -460,7 +491,20 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
         await new Promise((r) => setTimeout(r, 2000));
       }
     }
-  }, [flush, fSubmit, token, finish]);
+    setSubmitting(false);
+  }, [fSubmit, token, finish]);
+
+  const handleKerjakanUlang = useCallback(async () => {
+    setConfirmOpen(false);
+    setKkmResult(null);
+    try {
+      await fResetAttempt({ data: { token } });
+      toast.success("Ujian direset. Silakan mulai kembali.");
+      window.location.reload();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }, [fResetAttempt, token]);
 
   // debounce save on change + periodic save (also retries pending submit)
   useEffect(() => { const t = setTimeout(() => void flush(), 1200); return () => clearTimeout(t); }, [answers, flush]);
@@ -623,16 +667,30 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Kirim jawaban sekarang?</AlertDialogTitle>
+            <AlertDialogTitle>
+              {kkmResult ? (kkmResult.passed ? "Kirim Nilai" : "Nilai Belum Mencapai KKM") : "Kirim jawaban sekarang?"}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              {unanswered > 0 ? `Masih ada ${unanswered} soal belum dijawab. ` : "Semua soal sudah dijawab. "}
-              {exam.exam.require_kkm ? `Pengumpulan hanya diperbolehkan jika nilai sudah mencapai KKM ${exam.exam.kkm}. Nilai akan dicek saat mengirim. ` : ""}
+              {kkmResult
+                ? kkmResult.passed
+                  ? `Nilai kamu ${kkmResult.score} telah mencapai KKM ${kkmResult.kkm}. Silakan kirim nilai.`
+                  : `Nilai kamu ${kkmResult.score} masih di bawah KKM ${kkmResult.kkm}. Klik "Kerjakan Ulang" untuk mengulang ujian.`
+                : unanswered > 0
+                  ? `Masih ada ${unanswered} soal belum dijawab. `
+                  : "Semua soal sudah dijawab. "}
+              {exam.exam.require_kkm && !kkmResult ? `Pengumpulan hanya diperbolehkan jika nilai sudah mencapai KKM ${exam.exam.kkm}. Nilai akan dicek saat mengirim. ` : ""}
               Setelah dikirim, jawaban tidak dapat diubah.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Periksa lagi</AlertDialogCancel>
-            <AlertDialogAction onClick={doSubmit} disabled={submitting}>{submitting ? "Mengirim…" : "Ya, kirim"}</AlertDialogAction>
+            {kkmResult ? kkmResult.passed ? (
+              <AlertDialogAction onClick={handleKirimNilai} disabled={submitting || checkingKKM}>{submitting || checkingKKM ? "Mengirim…" : "Kirim Nilai"}</AlertDialogAction>
+            ) : (
+              <AlertDialogAction onClick={handleKerjakanUlang}>Kerjakan Ulang</AlertDialogAction>
+            ) : (
+              <AlertDialogAction onClick={doSubmit} disabled={submitting || checkingKKM}>{submitting || checkingKKM ? "Memeriksa nilai…" : "Ya, kirim"}</AlertDialogAction>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

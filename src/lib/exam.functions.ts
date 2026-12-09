@@ -337,6 +337,50 @@ export const submitExam = createServerFn({ method: "POST" })
     return { status: "submitted" as const };
   });
 
+export const checkKKM = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) => tokenSchema.parse(d))
+  .handler(async ({ data }) => {
+    const { db, a } = await loadAttempt(data.token);
+    const e = a.exams as any;
+
+    let kkm = Number(e.kkm ?? 0);
+    const { data: es } = await db
+      .from("exam_students")
+      .select("kkm")
+      .eq("exam_id", a.exam_id)
+      .eq("student_id", a.student_id)
+      .maybeSingle();
+    if (es?.kkm != null) kkm = Number(es.kkm);
+
+    // Grade the attempt without submitting
+    await db.rpc("grade_attempt", { _attempt: a.id });
+    const { data: fresh } = await db
+      .from("attempts")
+      .select("score")
+      .eq("id", a.id)
+      .single();
+    const score = Number(fresh?.score ?? 0);
+
+    return { score, kkm, passed: score >= kkm };
+  });
+
+export const resetAttempt = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) => tokenSchema.parse(d))
+  .handler(async ({ data }) => {
+    const { db, a } = await loadAttempt(data.token);
+    // Clear answers and reset attempt to ready status
+    await db.from("answers").delete().eq("attempt_id", a.id);
+    await db.from("attempts").update({
+      status: "ready",
+      question_order: null,
+      started_at: null,
+      deadline_at: null,
+      violation_count: 0,
+      resume_version: a.resume_version + 1,
+    }).eq("id", a.id);
+    return { ok: true as const, resume_version: a.resume_version + 1 };
+  });
+
 export const getResult = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => tokenSchema.parse(d))
   .handler(async ({ data }) => {
