@@ -800,7 +800,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Periksa lagi</AlertDialogCancel>
+            {(!kkmResult || kkmResult.passed) && <AlertDialogCancel>Periksa lagi</AlertDialogCancel>}
             {kkmResult ? kkmResult.passed ? (
               <AlertDialogAction onClick={handleKirimNilai} disabled={submitting || checkingKKM}>{submitting || checkingKKM ? "Mengirim…" : "Kirim Nilai"}</AlertDialogAction>
             ) : (
