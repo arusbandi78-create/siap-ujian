@@ -6,6 +6,7 @@ import {
   readAllRows,
   seededShuffle,
   selectExamQuestions,
+  selectRetryExamQuestions,
 } from "./exam-rules";
 import { MEDIA_BUCKET, parseMedia, type PlayableMedia } from "./question-media";
 
@@ -226,7 +227,12 @@ export const startExam = createServerFn({ method: "POST" })
       if (now < new Date(e.start_at).getTime()) throw new Error("Ujian belum dimulai. Tunggu sesuai jadwal.");
       if (now >= new Date(e.end_at).getTime()) throw new Error("Jadwal ujian sudah berakhir.");
       const eq = await readAllRows((from, to) => db.from("exam_questions").select("question_id, position").eq("exam_id", e.id).order("position").order("question_id").range(from, to));
-      const ids = selectExamQuestions(eq.map((r: any) => r.question_id), studentQCount, e.shuffle_questions, a.id);
+      const questionIds = eq.map((r: any) => r.question_id);
+      const seed = a.resume_version === 0 ? a.id : `${a.id}:${a.resume_version}`;
+      const ids =
+        a.resume_version > 0
+          ? selectRetryExamQuestions(questionIds, studentQCount, seed, a.question_order ?? [])
+          : selectExamQuestions(questionIds, studentQCount, e.shuffle_questions, seed);
       const deadline = Math.min(now + e.duration_minutes * 60000, new Date(e.end_at).getTime());
       const { data: upd } = await db
         .from("attempts")
@@ -421,15 +427,16 @@ export const resetAttempt = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { db, a } = await loadAttempt(data.token);
     // Clear answers and reset attempt to ready status
-    await db.from("answers").delete().eq("attempt_id", a.id);
-    await db.from("attempts").update({
+    const { error: answerError } = await db.from("answers").delete().eq("attempt_id", a.id);
+    if (answerError) throw new Error("Gagal menghapus jawaban percobaan sebelumnya.");
+    const { error: attemptError } = await db.from("attempts").update({
       status: "ready",
-      question_order: null,
       started_at: null,
       deadline_at: null,
       violation_count: 0,
       resume_version: a.resume_version + 1,
     }).eq("id", a.id);
+    if (attemptError) throw new Error("Gagal mereset percobaan ujian.");
     return { ok: true as const, resume_version: a.resume_version + 1 };
   });
 
@@ -444,6 +451,7 @@ export const getResult = createServerFn({ method: "POST" })
       student: a.students.full_name as string,
       submitted_at: a.submitted_at as string | null,
       require_kkm: Boolean(a.exams.require_kkm),
+      require_fullscreen: Boolean(a.exams.require_fullscreen),
     };
     if (a.status !== "submitted" || !a.exams.show_results) return { ...base, visible: false as const };
     const { data: fresh } = await db.from("attempts").select("score").eq("id", a.id).single();

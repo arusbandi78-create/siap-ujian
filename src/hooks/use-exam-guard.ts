@@ -13,7 +13,10 @@ export function useExamGuard(active: boolean, onViolation: (t: ViolationType) =>
 
   useEffect(() => {
     if (!active) return;
+    let disposed = false;
+    let blurTimer: number | undefined;
     const fire = (t: ViolationType) => {
+      if (disposed) return;
       const now = Date.now();
       if (now - last.current < 2000) return;
       last.current = now;
@@ -29,7 +32,10 @@ export function useExamGuard(active: boolean, onViolation: (t: ViolationType) =>
       if (touchDevice) return;
       // Focusing the embedded player is not leaving the exam. Visibility/pagehide
       // still suspend tab switching, and real window blur remains monitored.
-      setTimeout(() => {
+      if (blurTimer !== undefined) window.clearTimeout(blurTimer);
+      blurTimer = window.setTimeout(() => {
+        blurTimer = undefined;
+        if (disposed) return;
         if (document.hasFocus() && document.visibilityState === "visible" && document.activeElement instanceof HTMLIFrameElement && document.activeElement.dataset['examMedia'] === "youtube") return;
         fire("window_blur");
       }, 0);
@@ -57,6 +63,8 @@ export function useExamGuard(active: boolean, onViolation: (t: ViolationType) =>
     window.addEventListener("pagehide", onHide);
     window.addEventListener("popstate", onPop);
     return () => {
+      disposed = true;
+      if (blurTimer !== undefined) window.clearTimeout(blurTimer);
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("fullscreenchange", onFs);

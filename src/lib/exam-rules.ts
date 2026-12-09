@@ -122,6 +122,15 @@ export function selectExamQuestions(ids: string[], count: number | null, shuffle
   return (shuffle ? seededShuffle(ids, seed) : ids).slice(0, count);
 }
 
+export function selectRetryExamQuestions(ids: string[], count: number | null, seed: string, previousIds: string[]) {
+  if (!count || !Number.isSafeInteger(count) || count < 1) throw new Error("Guru harus menetapkan jumlah soal per siswa.");
+  if (count > ids.length) throw new Error("Jumlah soal dalam ujian belum mencukupi batas yang ditetapkan guru.");
+  const previous = new Set(previousIds);
+  const newQuestions = seededShuffle(ids.filter((id) => !previous.has(id)), `${seed}:new`);
+  const previousQuestions = seededShuffle(ids.filter((id) => previous.has(id)), `${seed}:previous`);
+  return [...newQuestions, ...previousQuestions].slice(0, count);
+}
+
 export async function readAllRows<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
   const result: T[] = [];
   for (let from = 0; ; from += BANK_PAGE_SIZE) {

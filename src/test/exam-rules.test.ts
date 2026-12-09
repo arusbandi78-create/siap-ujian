@@ -6,6 +6,7 @@ import {
   parseQuestionCountImport,
   readAllRows,
   selectExamQuestions,
+  selectRetryExamQuestions,
   updateAllowedStudentIdsForQuestionCounts,
 } from "@/lib/exam-rules";
 import { useExamGuard } from "@/hooks/use-exam-guard";
@@ -25,6 +26,26 @@ describe("Exam rules", () => {
     const a = selectExamQuestions(bank, 25, true, "student-a");
     expect(a).toEqual(selectExamQuestions(bank, 25, true, "student-a"));
     expect(a).not.toEqual(selectExamQuestions(bank, 25, true, "student-b"));
+  });
+  it("selects a different stable question set for each retry version", () => {
+    const first = selectExamQuestions(bank, 25, true, "attempt:0");
+    const retry = selectExamQuestions(bank, 25, true, "attempt:1");
+    expect(retry).toHaveLength(25);
+    expect(retry).toEqual(selectExamQuestions(bank, 25, true, "attempt:1"));
+    expect(retry).not.toEqual(first);
+  });
+  it("uses questions not seen in the previous attempt when the bank allows it", () => {
+    const previous = bank.slice(0, 25);
+    const retry = selectRetryExamQuestions(bank, 25, "attempt:1", previous);
+    expect(retry).toHaveLength(25);
+    expect(retry.some((id) => previous.includes(id))).toBe(false);
+    expect(retry).toEqual(selectRetryExamQuestions(bank, 25, "attempt:1", previous));
+  });
+  it("still randomizes the retry order if the bank has no unseen questions", () => {
+    const previous = bank.slice(0, 25);
+    const retry = selectRetryExamQuestions(previous, 25, "attempt:1", previous);
+    expect(retry).toHaveLength(25);
+    expect(retry).not.toEqual(previous);
   });
   it("permits the same question set for students when randomization is off", () => {
     expect(selectExamQuestions(bank, 25, false, "a")).toEqual(selectExamQuestions(bank, 25, false, "b"));
@@ -112,6 +133,20 @@ describe("Exam rules", () => {
     const hook = renderHook(() => useExamGuard(true, onExit, true));
     await act(async () => { window.dispatchEvent(new Event("blur")); await new Promise((resolve) => setTimeout(resolve, 10)); });
     expect(onExit).toHaveBeenCalledWith("window_blur");
+    hook.unmount();
+  });
+  it("ignores a queued blur after the guard is deactivated", async () => {
+    const onExit = vi.fn();
+    const hook = renderHook(({ active }) => useExamGuard(active, onExit, false), {
+      initialProps: { active: true },
+    });
+
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+      hook.rerender({ active: false });
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    expect(onExit).not.toHaveBeenCalled();
     hook.unmount();
   });
   it("ignores transient window blur on touch devices but detects a hidden page", async () => {

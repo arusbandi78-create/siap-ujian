@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { getExamInfo, checkKKM, logViolation, resumeExamAfterWarning, resetAttempt, saveAnswers, startExam, submitExam } from "@/lib/exam.functions";
-import { studentSession, backupKey, examCacheKey, pendingSubmitKey, clearExamCache, exitLockKey, activeExamKey } from "@/lib/student-session";
+import { studentSession, backupKey, examCacheKey, pendingSubmitKey, clearExamCache, exitLockKey, activeExamKey, retryExamKey } from "@/lib/student-session";
 import { OfflineHelp, SyncStatus } from "@/components/OfflineHelp";
 import { useExamGuard, enterFullscreen, exitFullscreen, type ViolationType } from "@/hooks/use-exam-guard";
 import { batches } from "@/lib/exam-rules";
@@ -61,6 +61,7 @@ function UjianPage() {
   const [requiresTeacher, setRequiresTeacher] = useState(false);
   const fInfo = useServerFn(getExamInfo);
   const fStart = useServerFn(startExam);
+  const fReset = useServerFn(resetAttempt);
   const fResumeAfterWarning = useServerFn(resumeExamAfterWarning);
 
   const showViolationWarning = useCallback((count: number) => {
@@ -75,6 +76,62 @@ function UjianPage() {
     setPhase("warning");
     void exitFullscreen();
   }, []);
+
+  const retryExam = useCallback(async () => {
+    if (!token || !info) return;
+    setPhase("loading");
+    try {
+      await fReset({ data: { token } });
+      clearExamCache(token);
+      prepareExamAlarm();
+      const result = await fStart({ data: { token } });
+      if (result.status === "submitted") {
+        navigate({ to: "/selesai" });
+        return;
+      }
+      if (result.status === "suspended") {
+        setRequiresTeacher(result.violation_count > 5);
+        setPhase("suspended");
+        return;
+      }
+      const started = result as Started;
+      const nextInfo = {
+        ...info,
+        status: "in_progress" as const,
+        violation_count: started.violation_count,
+        resume_version: started.resume_version,
+      };
+      const offset = new Date(started.serverNow).getTime() - Date.now();
+      localStorage.setItem(
+        examCacheKey(token),
+        JSON.stringify({ info: nextInfo, exam: started, offset } satisfies Cached),
+      );
+      setInfo(nextInfo);
+      setExam(started);
+      setOfflineMode(false);
+      setRequiresTeacher(false);
+      setPhase("exam");
+      toast.success("Ujian ulang dimulai.");
+    } catch (error) {
+      toast.error((error as Error).message || "Gagal memulai ujian ulang. Coba lagi.");
+      try {
+        const currentInfo = await fInfo({ data: { token } });
+        setInfo(currentInfo);
+        if (currentInfo.status === "submitted") {
+          navigate({ to: "/selesai" });
+          return;
+        }
+        if (currentInfo.status === "suspended") {
+          setRequiresTeacher(currentInfo.violation_count > 5);
+          setPhase("suspended");
+          return;
+        }
+        setPhase("instructions");
+      } catch {
+        setPhase("offline");
+      }
+    }
+  }, [token, info, fReset, fStart, fInfo, navigate]);
 
   const resumeAfterWarning = useCallback(async () => {
     if (!token || !info || warningUntil === null || Date.now() < warningUntil) return;
@@ -116,9 +173,54 @@ function UjianPage() {
   const load = useCallback((t: string) => {
     setPhase("loading");
     fInfo({ data: { token: t } })
-      .then((i) => {
+      .then(async (i) => {
         setInfo(i);
         setOfflineMode(false);
+        if (localStorage.getItem(retryExamKey(t)) === "1") {
+          localStorage.removeItem(retryExamKey(t));
+          if (i.total_questions === 0) {
+            toast.error("Kamu tidak ditugaskan mengikuti ujian ini. Hubungi guru.");
+            setPhase("instructions");
+            return;
+          }
+          try {
+            const result = await fStart({ data: { token: t } });
+            if (result.status === "submitted") {
+              navigate({ to: "/selesai" });
+              return;
+            }
+            if (result.status === "suspended") {
+              setRequiresTeacher(result.violation_count > 5);
+              setPhase("suspended");
+              return;
+            }
+            const started = result as Started;
+            const retryInfo = {
+              ...i,
+              status: "in_progress" as const,
+              violation_count: started.violation_count,
+              resume_version: started.resume_version,
+            };
+            const offset = new Date(started.serverNow).getTime() - Date.now();
+            localStorage.setItem(
+              examCacheKey(t),
+              JSON.stringify({ info: retryInfo, exam: started, offset } satisfies Cached),
+            );
+            setInfo(retryInfo);
+            setExam(started);
+            setRequiresTeacher(false);
+            setPhase("exam");
+            toast.success("Ujian ulang dimulai.");
+            return;
+          } catch (error) {
+            if (isNetworkError(error)) setPhase("offline");
+            else {
+              toast.error((error as Error).message || "Gagal memulai ujian ulang.");
+              setPhase("instructions");
+            }
+            return;
+          }
+        }
         if (i.status === "submitted") { clearExamCache(t); navigate({ to: "/selesai" }); }
         else if (i.status === "suspended") {
           setRequiresTeacher(i.violation_count > 5);
@@ -146,7 +248,7 @@ function UjianPage() {
         }
         toast.error((e as Error).message); studentSession.clear(); navigate({ to: "/" });
       });
-  }, [fInfo, navigate]);
+  }, [fInfo, fStart, navigate]);
 
   useEffect(() => {
     const t = studentSession.get();
@@ -249,11 +351,13 @@ function UjianPage() {
 
   if (phase === "exam" && exam && token)
     return <ExamRunner
+      key={exam.resume_version}
       token={token}
       exam={exam}
       onViolationDetected={showViolationWarning}
       onSuspended={() => { setRequiresTeacher(true); setPhase("suspended"); }}
       onDone={() => { exitFullscreen(); navigate({ to: "/selesai" }); }}
+      onRetry={retryExam}
     />;
 
   const now = Date.now();
@@ -336,18 +440,18 @@ function ViolationWarning({ until, onContinue }: { until: number; onContinue: ()
   );
 }
 
-function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
+function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onRetry }: {
   token: string;
   exam: Started;
   onViolationDetected: (count: number) => void;
   onSuspended: () => void;
   onDone: () => void;
+  onRetry: () => Promise<void>;
 }) {
   const fSave = useServerFn(saveAnswers);
   const fViolation = useServerFn(logViolation);
   const fSubmit = useServerFn(submitExam);
   const fCheckKKM = useServerFn(checkKKM);
-  const fResetAttempt = useServerFn(resetAttempt);
   const bk = backupKey(token);
   const allKey = bk + "_all";
 
@@ -389,6 +493,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
   const [kkmBlocked, setKkmBlocked] = useState(false);
   const [kkmResult, setKkmResult] = useState<{ score: number; kkm: number; passed: boolean } | null>(null);
   const [checkingKKM, setCheckingKKM] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [waitingSubmit, setWaitingSubmit] = useState(() => localStorage.getItem(pendingSubmitKey(token)) === "1");
   const offset = useRef(new Date(exam.serverNow).getTime() - Date.now());
   const deadline = new Date(exam.deadline_at).getTime();
@@ -504,16 +609,19 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
   }, [fSubmit, token, finish]);
 
   const handleKerjakanUlang = useCallback(async () => {
+    if (locked.current) return;
     setConfirmOpen(false);
     setKkmResult(null);
+    locked.current = true;
+    setRetrying(true);
     try {
-      await fResetAttempt({ data: { token } });
-      toast.success("Ujian direset. Silakan mulai kembali.");
-      window.location.reload();
+      await onRetry();
     } catch (e) {
-      toast.error((e as Error).message);
+      locked.current = false;
+      setRetrying(false);
+      toast.error((e as Error).message || "Gagal memulai ujian ulang.");
     }
-  }, [fResetAttempt, token]);
+  }, [onRetry]);
 
   // debounce save on change + periodic save (also retries pending submit)
   useEffect(() => { const t = setTimeout(() => void flush(), 1200); return () => clearTimeout(t); }, [answers, flush]);
@@ -556,7 +664,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone }: {
     return () => { if (finished.current) localStorage.removeItem(activeExamKey(token)); };
   }, [token, exam.resume_version]);
 
-  useExamGuard(!finished.current, handleViolation, exam.exam.require_fullscreen);
+  useExamGuard(!finished.current && !retrying, handleViolation, exam.exam.require_fullscreen);
 
   const q = exam.questions[idx] ?? exam.questions[0];
   const set = (value: Val) => { if (waitingSubmit || !q || locked.current) return; dirty.current.add(q.id); setKkmBlocked(false); setAnswers((a) => ({ ...a, [q.id]: { value, flagged: a[q.id]?.flagged ?? false } })); };

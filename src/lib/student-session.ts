@@ -12,11 +12,14 @@ export const examCacheKey = (token: string) => `siapujian_exam_${token.slice(0, 
 export const pendingSubmitKey = (token: string) => `siapujian_submit_${token.slice(0, 16)}`;
 export const exitLockKey = (token: string) => `siapujian_exit_${token.slice(0, 16)}`;
 export const activeExamKey = (token: string) => `siapujian_active_${token.slice(0, 16)}`;
+export const retryExamKey = (token: string) => `siapujian_retry_${token.slice(0, 16)}`;
 
 export function clearExamCache(token: string) {
   localStorage.removeItem(backupKey(token));
+  localStorage.removeItem(`${backupKey(token)}_all`);
   localStorage.removeItem(examCacheKey(token));
   localStorage.removeItem(pendingSubmitKey(token));
   localStorage.removeItem(exitLockKey(token));
   localStorage.removeItem(activeExamKey(token));
+  localStorage.removeItem(retryExamKey(token));
 }

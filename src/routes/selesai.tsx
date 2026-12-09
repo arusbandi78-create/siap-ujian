@@ -4,9 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getResult, resetAttempt, submitExam } from "@/lib/exam.functions";
-import { studentSession } from "@/lib/student-session";
+import { clearExamCache, retryExamKey, studentSession } from "@/lib/student-session";
 import { fmtDate } from "@/lib/labels";
 import { toast } from "sonner";
+import { enterFullscreen, exitFullscreen } from "@/hooks/use-exam-guard";
+import { prepareExamAlarm } from "@/lib/exam-alarm";
 
 export const Route = createFileRoute("/selesai")({
   ssr: false,
@@ -39,14 +41,30 @@ function Selesai() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleKerjakanUlang = useCallback(async () => {
+    const token = studentSession.get();
+    if (!token) {
+      toast.error("Sesi ujian tidak ditemukan. Silakan login kembali.");
+      return;
+    }
+    let enteredFullscreen = false;
     try {
-      await fReset({ data: { token: studentSession.get() ?? "" } });
-      toast.success("Ujian direset. Silakan mulai kembali.");
+      if (r?.require_fullscreen && !document.fullscreenElement) {
+        enteredFullscreen = await enterFullscreen();
+        if (!enteredFullscreen) {
+          toast.error("Layar penuh wajib untuk mengulang ujian. Coba lagi atau hubungi guru.");
+          return;
+        }
+      }
+      prepareExamAlarm();
+      await fReset({ data: { token } });
+      clearExamCache(token);
+      localStorage.setItem(retryExamKey(token), "1");
       navigate({ to: "/ujian" });
     } catch (e) {
+      if (enteredFullscreen) await exitFullscreen();
       toast.error((e as Error).message);
     }
-  }, [fReset, navigate]);
+  }, [fReset, navigate, r]);
 
   const handleKirimNilai = useCallback(async () => {
     try {
