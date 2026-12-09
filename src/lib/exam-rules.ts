@@ -6,15 +6,17 @@ export function filterStudentsForExam<T extends { id: string; class_name: string
   restrictToClasses: boolean,
   allowedClasses: string[] | null,
   individuallyAllowedIds: ReadonlySet<string>,
+  excludedIds: ReadonlySet<string> = new Set(),
 ): T[] {
   const unrestricted = !restrictToClasses && allowedClasses === null;
   return students.filter(
     (student) =>
-      unrestricted ||
-      (restrictToClasses &&
-        allowedClasses !== null &&
-        allowedClasses.includes(student.class_name ?? "")) ||
-      individuallyAllowedIds.has(student.id),
+      !excludedIds.has(student.id) &&
+      (unrestricted ||
+        (restrictToClasses &&
+          allowedClasses !== null &&
+          allowedClasses.includes(student.class_name ?? "")) ||
+        individuallyAllowedIds.has(student.id)),
   );
 }
 
@@ -48,13 +50,17 @@ export function parseQuestionCountImport(
     const rowNumber = index + 1;
     const name = normalize(row[nameIndex]);
     const className = normalize(row[classIndex]);
-    const questionCount = Number(row[countIndex]);
+    const rawQuestionCount = row[countIndex];
+    const questionCount =
+      rawQuestionCount == null || String(rawQuestionCount).trim() === ""
+        ? Number.NaN
+        : Number(rawQuestionCount);
     if (!name || !className) {
       errors.push(`Baris ${rowNumber}: Nama Lengkap dan Kelas wajib diisi.`);
       continue;
     }
-    if (!Number.isSafeInteger(questionCount) || questionCount < 1 || questionCount > maxQuestions) {
-      errors.push(`Baris ${rowNumber}: Jumlah Soal harus bilangan bulat antara 1 dan ${maxQuestions}.`);
+    if (!Number.isSafeInteger(questionCount) || questionCount < 0 || questionCount > maxQuestions) {
+      errors.push(`Baris ${rowNumber}: Jumlah Soal harus bilangan bulat antara 0 dan ${maxQuestions}.`);
       continue;
     }
 

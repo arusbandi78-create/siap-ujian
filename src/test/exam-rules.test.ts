@@ -39,10 +39,9 @@ describe("Exam rules", () => {
       { id: "special", full_name: "Siswa Khusus", class_name: "X DPIB" },
     ];
 
-    expect(filterStudentsForExam(students, true, ["XI DPIB"], new Set(["special"]))).toEqual([
-      students[0],
-      students[2],
-    ]);
+    expect(
+      filterStudentsForExam(students, true, ["XI DPIB"], new Set(["special"]), new Set(["xi"])),
+    ).toEqual([students[2]]);
   });
   it("keeps all students when class restrictions are disabled", () => {
     const students = [
@@ -56,7 +55,8 @@ describe("Exam rules", () => {
     const result = parseQuestionCountImport(
       [
         ["Nama Lengkap", "Kelas", "Jumlah Soal"],
-        ["Siswa XI", "XI DPIB", 20],
+        ["Siswa XI", "XI DPIB", 0],
+        ["Siswa XI", "XI DPIB", ""],
         ["Siswa X", "X DPIB", 15],
       ],
       [
@@ -66,8 +66,11 @@ describe("Exam rules", () => {
     );
 
     expect(result).toEqual({
-      updates: [{ studentId: "xi", questionCount: 20 }],
-      errors: ['Baris 3: Siswa "Siswa X" (X DPIB) tidak ditemukan atau tidak diizinkan untuk ujian ini.'],
+      updates: [{ studentId: "xi", questionCount: 0 }],
+      errors: [
+        "Baris 3: Jumlah Soal harus bilangan bulat antara 0 dan 30.",
+        'Baris 4: Siswa "Siswa X" (X DPIB) tidak ditemukan atau tidak diizinkan untuk ujian ini.',
+      ],
     });
   });
   it("rejects repeated students and counts above the available question total", () => {
@@ -84,7 +87,7 @@ describe("Exam rules", () => {
 
     expect(result.updates).toEqual([{ studentId: "xi", questionCount: 20 }]);
     expect(result.errors).toEqual([
-      "Baris 2: Jumlah Soal harus bilangan bulat antara 1 dan 30.",
+      "Baris 2: Jumlah Soal harus bilangan bulat antara 0 dan 30.",
       'Baris 4: Siswa "Siswa XI" tercantum lebih dari sekali.',
     ]);
   });

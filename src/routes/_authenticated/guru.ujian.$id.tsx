@@ -91,7 +91,7 @@ function ExamEditor() {
   useEffect(() => { if (data) setE(data.exam); }, [data]);
   useEffect(() => {
     if (!e || !examStudents) return;
-    setAllowedStudents(examStudents.map((r) => r.student_id));
+    setAllowedStudents(examStudents.filter((r) => r.question_count !== 0).map((r) => r.student_id));
     const kkmMap: Record<string, number> = {};
     const qCountMap: Record<string, number> = {};
     examStudents.forEach((r) => {
@@ -117,6 +117,8 @@ function ExamEditor() {
     setAllowedStudents(prev => prev.filter(s => s !== studentId));
     const { [studentId]: _, ...restKkm } = perStudentKkm;
     setPerStudentKkm(restKkm);
+    const { [studentId]: _questionCount, ...restQuestionCount } = perStudentQuestionCount;
+    setPerStudentQuestionCount(restQuestionCount);
     setStudentsToDelete(prev => { const next = new Set(prev); next.delete(studentId); return next; });
     setDeletedStudentIds(prev => { const next = new Set(prev); next.add(studentId); return next; });
     qc.invalidateQueries({ queryKey: ["exam_students", id] });
@@ -135,8 +137,11 @@ function ExamEditor() {
     if (error) { toast.error(error.message); return; }
     setAllowedStudents(prev => prev.filter(s => !ids.includes(s)));
     let nextKkm = perStudentKkm;
+    let nextQuestionCount = perStudentQuestionCount;
     ids.forEach(sid => { const { [sid]: _, ...rest } = nextKkm; nextKkm = rest; });
+    ids.forEach(sid => { const { [sid]: _, ...rest } = nextQuestionCount; nextQuestionCount = rest; });
     setPerStudentKkm(nextKkm);
+    setPerStudentQuestionCount(nextQuestionCount);
     setStudentsToDelete(new Set());
     qc.invalidateQueries({ queryKey: ["exam_students", id] });
     toast.success(`${ids.length} siswa dihapus dari ujian`);
@@ -159,8 +164,15 @@ function ExamEditor() {
 
     // Save exam_students
     await supabase.from("exam_students").delete().eq("exam_id", id);
-    if (allowedStudents.length > 0) {
-      const rows = allowedStudents.map((student_id) => ({
+    const zeroQuestionIds = Object.entries(perStudentQuestionCount)
+      .filter(([, questionCount]) => questionCount === 0)
+      .map(([studentId]) => studentId);
+    const studentIdsToSave = [...new Set([
+      ...allowedStudents.filter((studentId) => perStudentQuestionCount[studentId] !== 0),
+      ...zeroQuestionIds,
+    ])];
+    if (studentIdsToSave.length > 0) {
+      const rows = studentIdsToSave.map((student_id) => ({
         exam_id: id,
         student_id,
         kkm: perStudentKkm[student_id] ?? null,
@@ -214,9 +226,16 @@ function ExamEditor() {
         });
         return next;
       });
-      setAllowedStudents((current) => [...new Set([...current, ...studentIds])]);
+      setAllowedStudents((current) => {
+        const next = new Set(current);
+        result.updates.forEach(({ studentId, questionCount }) => {
+          if (questionCount === 0) next.delete(studentId);
+          else next.add(studentId);
+        });
+        return [...next];
+      });
       toast.success(
-        `Jumlah soal diimpor untuk ${studentIds.length} siswa. Siswa tersebut dipilih agar pengaturan per siswa tersimpan.`,
+        `${studentIds.length} pengaturan jumlah soal diimpor. Siswa dengan jumlah 0 tidak diikutkan dalam ujian.`,
       );
       if (result.errors.length > 0) toast.error(result.errors.slice(0, 5).join("\n"));
     } catch (error) {
@@ -500,7 +519,8 @@ function ExamEditor() {
                     <div className="flex items-center gap-2">
                       <input
                         type="checkbox"
-                        checked={allowedStudents.includes(s.id)}
+                        checked={studentQCount > 0 && allowedStudents.includes(s.id)}
+                        disabled={studentQCount === 0}
                         onChange={(ev) => {
                           setAllowedStudents(ev.target.checked
                             ? [...allowedStudents, s.id]
@@ -525,16 +545,20 @@ function ExamEditor() {
                       <Label className="text-xs text-muted-foreground">Jumlah soal</Label>
                       <Input
                         type="number"
-                        min={1}
+                        min={0}
                         value={studentQCount}
                         onChange={(x) => {
-                          const v = Number(x.target.value);
-                          if (!isNaN(v) && v >= 1) {
+                          const raw = x.target.value;
+                          const v = Number(raw);
+                          if (raw !== "" && Number.isSafeInteger(v) && v >= 0) {
                             setPerStudentQuestionCount({ ...perStudentQuestionCount, [s.id]: v });
                           }
                         }}
                         className="w-20 h-8 text-xs"
                       />
+                      {studentQCount === 0 && (
+                        <span className="text-xs text-destructive">Tidak ikut ujian</span>
+                      )}
                       <Button
                         size="sm"
                         variant="destructive"

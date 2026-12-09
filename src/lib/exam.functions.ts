@@ -137,17 +137,25 @@ export const getStudentsByCode = createServerFn({ method: "POST" })
         .select("id, full_name, class_name")
         .eq("teacher_id", exam.teacher_id)
         .order("full_name"),
-      db.from("exam_students").select("student_id").eq("exam_id", exam.id),
+      db.from("exam_students").select("student_id, question_count").eq("exam_id", exam.id),
     ]);
     if (studentsError || individualError) throw new Error("Gagal memuat daftar siswa.");
+    const excludedStudentIds = new Set(
+      (individualRows ?? [])
+        .filter((row: { question_count: number | null }) => row.question_count === 0)
+        .map((row: { student_id: string }) => row.student_id),
+    );
     const allowedStudentIds = new Set(
-      (individualRows ?? []).map((row: { student_id: string }) => row.student_id),
+      (individualRows ?? [])
+        .filter((row: { question_count: number | null }) => row.question_count !== 0)
+        .map((row: { student_id: string }) => row.student_id),
     );
     const eligibleStudents = filterStudentsForExam(
       students ?? [],
       Boolean(exam.restrict_to_classes),
       exam.allowed_classes,
       allowedStudentIds,
+      excludedStudentIds,
     );
     return {
       ok: true as const,
@@ -173,7 +181,7 @@ export const getExamInfo = createServerFn({ method: "POST" })
       .eq("student_id", a.student_id)
       .maybeSingle();
     if (esQ?.question_count != null) studentQCount = Number(esQ.question_count);
-    const total = studentQCount ? Math.min(studentQCount, count ?? 0) : (count ?? 0);
+    const total = studentQCount != null ? Math.min(studentQCount, count ?? 0) : (count ?? 0);
     return {
       status: status as "ready" | "in_progress" | "suspended" | "submitted",
       serverNow: new Date().toISOString(),
@@ -200,6 +208,9 @@ export const startExam = createServerFn({ method: "POST" })
       .eq("student_id", a.student_id)
       .maybeSingle();
     if (esQ?.question_count != null) studentQCount = Number(esQ.question_count);
+    if (studentQCount === 0 && a.status !== "submitted") {
+      throw new Error("Kamu tidak ditugaskan mengikuti ujian ini. Hubungi guru.");
+    }
     if (a.status === "in_progress" && !a.resume_allowed) {
       const { lockExamExit } = await import("./exam-exit.server");
       await lockExamExit(data.token, "page_exit", a.resume_version);

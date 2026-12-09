@@ -167,6 +167,10 @@ function UjianPage() {
 
   const begin = useCallback(async () => {
     if (!token) return;
+    if (info?.total_questions === 0) {
+      toast.error("Kamu tidak ditugaskan mengikuti ujian ini. Hubungi guru.");
+      return;
+    }
     stopExamAlarm();
     prepareExamAlarm();
     if (info?.exam.require_fullscreen) {
@@ -284,9 +288,14 @@ function UjianPage() {
             </p>
           )}
           <div className="mt-4"><OfflineHelp /></div>
-          <Button size="lg" className="mt-6 w-full" disabled={notYet} onClick={begin}>
-            <Maximize className="h-4 w-4" /> {notYet ? "Ujian belum dimulai" : resumed ? "Lanjutkan Ujian" : "Mulai Ujian"}
+          <Button size="lg" className="mt-6 w-full" disabled={notYet || info.total_questions === 0} onClick={begin}>
+            <Maximize className="h-4 w-4" /> {info.total_questions === 0 ? "Tidak Ditugaskan" : notYet ? "Ujian belum dimulai" : resumed ? "Lanjutkan Ujian" : "Mulai Ujian"}
           </Button>
+          {info.total_questions === 0 && (
+            <p className="mt-3 text-center text-sm text-destructive">
+              Kamu tidak ditugaskan mengikuti ujian ini. Hubungi guru jika ini keliru.
+            </p>
+          )}
           <p className="mt-3 text-center text-xs text-muted-foreground">Catatan: browser tidak dapat mengunci perangkat sepenuhnya. Sekolah dapat memakai mode kiosk/perangkat terkelola untuk penguncian penuh.</p>
         </div>
       </main>
