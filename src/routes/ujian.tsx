@@ -404,7 +404,6 @@ function UjianPage() {
               Kamu tidak ditugaskan mengikuti ujian ini. Hubungi guru jika ini keliru.
             </p>
           )}
-          <p className="mt-3 text-center text-xs text-muted-foreground">Catatan: browser tidak dapat mengunci perangkat sepenuhnya. Sekolah dapat memakai mode kiosk/perangkat terkelola untuk penguncian penuh.</p>
         </div>
       </main>
     </div>

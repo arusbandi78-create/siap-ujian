@@ -26,7 +26,6 @@ LOGIN (kode ujian + username + PIN) -> INSTRUKSI -> MULAI (fullscreen)
 - Melewati batas: layar "Ujian Ditangguhkan", menunggu verifikasi guru. Jawaban tidak dihapus.
 - Blok klik kanan, salin/tempel, dan tombol kembali browser.
 - Tanpa kamera/mikrofon, tanpa pengambilan data pribadi.
-- Catatan di halaman instruksi: browser tidak bisa mengunci perangkat 100%; untuk penguncian penuh gunakan kiosk/managed device.
 
 ## Autosave & Timer
 - Jawaban disimpan otomatis setiap perubahan (debounce) dan berkala; cadangan lokal saat offline, disinkronkan ketika koneksi pulih.

@@ -399,7 +399,7 @@ function ExamEditor() {
         <TabsContent value="mode" className="mt-4 space-y-4 rounded-2xl border bg-card p-5">
           <div className="flex items-start gap-3 rounded-xl bg-secondary p-4 text-sm text-secondary-foreground">
             <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" />
-            <p>Exam Mode memantau perpindahan tab, keluar layar penuh, dan meninggalkan jendela. Tidak menggunakan kamera/mikrofon. Browser tidak dapat mengunci perangkat 100% — untuk penguncian penuh gunakan perangkat kiosk/managed device.</p>
+            <p>Exam Mode memantau perpindahan tab, keluar layar penuh, dan meninggalkan jendela. Tidak menggunakan kamera/mikrofon.</p>
           </div>
           <Toggle label="Wajib layar penuh (fullscreen)" v={e.require_fullscreen} on={(v) => set("require_fullscreen", v)} />
           <p className="text-sm text-destructive">Keluar dari halaman, berpindah tab/jendela, menutup, atau memuat ulang ujian langsung menangguhkan pengerjaan. Hanya guru yang dapat mengizinkan kembali melalui halaman Hasil. Jawaban tidak dihapus dan timer tetap berjalan.</p>
