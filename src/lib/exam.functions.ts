@@ -458,7 +458,7 @@ export const reviewAnswer = createServerFn({ method: "POST" })
     }
     const { data: question, error: questionError } = await db
       .from("questions")
-      .select("type")
+      .select("type, answer")
       .eq("id", data.question_id)
       .eq("teacher_id", a.exams.teacher_id)
       .maybeSingle();
@@ -472,10 +472,25 @@ export const reviewAnswer = createServerFn({ method: "POST" })
       .eq("question_id", data.question_id)
       .maybeSingle();
     if (answerError) throw new Error("Gagal memuat status jawaban.");
-    if (!answer || answer.value == null) return { result: "unanswered" as const };
-    if (question.type === "uraian") return { result: "manual" as const };
+
+    let correctAnswer: number | boolean | string[] | string | null = null;
+    if (question.type === "pg" && typeof question.answer === "number") {
+      correctAnswer = question.answer;
+    } else if (question.type === "bs" && typeof question.answer === "boolean") {
+      correctAnswer = question.answer;
+    } else if (question.type === "isian" && Array.isArray(question.answer)) {
+      correctAnswer = question.answer.filter((value: unknown): value is string => typeof value === "string");
+    } else if (question.type === "uraian" && typeof question.answer === "string") {
+      correctAnswer = question.answer;
+    }
+
+    if (!answer || answer.value == null) return { result: "unanswered" as const, correctAnswer };
+    if (question.type === "uraian") return { result: "manual" as const, correctAnswer };
     if (answer.is_correct == null) throw new Error("Jawaban belum dapat divalidasi.");
-    return { result: answer.is_correct ? ("correct" as const) : ("incorrect" as const) };
+    return {
+      result: answer.is_correct ? ("correct" as const) : ("incorrect" as const),
+      correctAnswer,
+    };
   });
 
 export const resetAttempt = createServerFn({ method: "POST" })

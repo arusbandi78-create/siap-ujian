@@ -492,7 +492,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
   const [kkmResult, setKkmResult] = useState<{ score: number; kkm: number; passed: boolean } | null>(null);
   const [checkingKKM, setCheckingKKM] = useState(false);
   const [reviewing, setReviewing] = useState(false);
-  const [reviewResult, setReviewResult] = useState<"correct" | "incorrect" | "manual" | "unanswered" | null>(null);
+  const [reviewResult, setReviewResult] = useState<Awaited<ReturnType<typeof reviewAnswer>> | null>(null);
   const [checkingAnswer, setCheckingAnswer] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [waitingSubmit, setWaitingSubmit] = useState(() => localStorage.getItem(pendingSubmitKey(token)) === "1");
@@ -637,7 +637,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
     setCheckingAnswer(true);
     try {
       const result = await fReviewAnswer({ data: { token, question_id: q.id } });
-      setReviewResult(result.result);
+      setReviewResult(result);
     } catch (error) {
       toast.error((error as Error).message || "Gagal memeriksa jawaban.");
     } finally {
@@ -699,6 +699,19 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
   if (!q) return <Center><p>Soal tidak tersedia. Hubungi guru.</p></Center>;
 
   const isAnswered = (id: string) => { const v = answers[id]?.value; return v !== null && v !== undefined && v !== ""; };
+  const formatReviewAnswer = (value: unknown) => {
+    if (value == null || value === "") return "Belum dijawab";
+    if (q.type === "pg" && typeof value === "number") {
+      const optionIndex = q.options.findIndex((option) => option.i === value);
+      const option = q.options[optionIndex];
+      return option
+        ? `${String.fromCharCode(65 + optionIndex)}. ${option.text || `Pilihan ${String.fromCharCode(65 + optionIndex)}`}`
+        : "Pilihan tidak ditemukan";
+    }
+    if (q.type === "bs" && typeof value === "boolean") return value ? "Benar" : "Salah";
+    if (Array.isArray(value)) return value.length ? value.join(" / ") : "Belum tersedia";
+    return String(value);
+  };
   const unanswered = exam.questions.filter((x) => !isAnswered(x.id)).length;
   const mm = Math.max(0, Math.floor(remaining / 60000));
   const ss = Math.max(0, Math.floor((remaining % 60000) / 1000));
@@ -776,11 +789,17 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
             {q.type === "uraian" && <Textarea rows={8} placeholder="Tulis jawaban uraian…" maxLength={5000} value={(answers[q.id]?.value as string) ?? ""} readOnly={reviewing} onChange={(e) => set(e.target.value)} />}
           </div>
           {reviewing && reviewResult && (
-            <div className={`mt-6 rounded-lg p-4 text-sm font-semibold ${reviewResult === "correct" ? "bg-success/10 text-success" : reviewResult === "incorrect" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground"}`} role="status">
-              {reviewResult === "correct" && "Jawabanmu benar."}
-              {reviewResult === "incorrect" && "Jawabanmu belum tepat. Kunci jawaban tidak ditampilkan."}
-              {reviewResult === "manual" && "Jawaban uraian akan diperiksa oleh guru."}
-              {reviewResult === "unanswered" && "Soal ini belum dijawab."}
+            <div className={`mt-6 rounded-lg p-4 text-sm font-semibold ${reviewResult.result === "correct" ? "bg-success/10 text-success" : reviewResult.result === "incorrect" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground"}`} role="status">
+              <p>
+                {reviewResult.result === "correct" && "Jawabanmu benar."}
+                {reviewResult.result === "incorrect" && "Jawabanmu belum tepat."}
+                {reviewResult.result === "manual" && "Jawaban uraian akan diperiksa oleh guru."}
+                {reviewResult.result === "unanswered" && "Soal ini belum dijawab."}
+              </p>
+              <p className="mt-2">Jawabanmu: {formatReviewAnswer(answers[q.id]?.value)}</p>
+              <p>Kunci jawaban: {reviewResult.correctAnswer == null
+                ? "Belum tersedia"
+                : formatReviewAnswer(reviewResult.correctAnswer)}</p>
             </div>
           )}
           <div className="mt-8 flex justify-between gap-2">
@@ -811,7 +830,6 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
             <p><span className="mr-1 inline-block h-3 w-3 rounded bg-warning align-middle" />Ragu-ragu</p>
             <p><span className="mr-1 inline-block h-3 w-3 rounded bg-muted align-middle" />Belum dijawab</p>
           </div>
-          <Button className="mt-4 w-full" onClick={() => setConfirmOpen(true)} disabled={submitting}><Send className="h-4 w-4" /> {waitingSubmit ? "Menunggu koneksi…" : "Kirim Jawaban"}</Button>
         </aside>}
       </div>
 
