@@ -36,13 +36,17 @@ async function loadAttempt(token: string) {
   return { db, a: data as any };
 }
 
-async function submitAttempt(db: any, attemptId: string, at?: string) {
-  await db.rpc("grade_attempt", { _attempt: attemptId });
-  await db
+async function submitAttempt(db: any, attemptId: string, at?: string, alreadyGraded = false) {
+  if (!alreadyGraded) {
+    const { error } = await db.rpc("grade_attempt", { _attempt: attemptId });
+    if (error) throw new Error("Gagal menghitung nilai ujian.");
+  }
+  const { error } = await db
     .from("attempts")
     .update({ status: "submitted", submitted_at: at ?? new Date().toISOString() })
     .eq("id", attemptId)
     .neq("status", "submitted");
+  if (error) throw new Error("Gagal mengirim hasil ujian.");
 }
 
 /** Auto-submit when the server deadline has passed. Returns current status. */
@@ -390,33 +394,40 @@ export const submitExam = createServerFn({ method: "POST" })
     const e = a.exams as any;
     // Jika guru mengaktifkan syarat KKM, hitung nilai terlebih dahulu dan
     // terima pengumpulan hanya jika nilai sudah mencapai atau melebihi KKM.
+    let alreadyGraded = false;
     if (e.require_kkm) {
-      await db.rpc("grade_attempt", { _attempt: a.id });
-      const { data: fresh } = await db
+      const [gradeResult, studentSettings] = await Promise.all([
+        db.rpc("grade_attempt", { _attempt: a.id }),
+        db
+          .from("exam_students")
+          .select("kkm")
+          .eq("exam_id", a.exam_id)
+          .eq("student_id", a.student_id)
+          .maybeSingle(),
+      ]);
+      if (gradeResult.error) throw new Error("Gagal menghitung nilai ujian.");
+      if (studentSettings.error) throw new Error("Gagal memuat KKM siswa.");
+      const { data: fresh, error: scoreError } = await db
         .from("attempts")
         .select("score")
         .eq("id", a.id)
         .single();
+      if (scoreError || !fresh) throw new Error("Gagal memuat hasil penilaian.");
       const score = Number(fresh?.score ?? 0);
 
       // Gunakan KKM per-siswa jika diatur, fallback ke KKM ujian global.
       let kkm = Number(e.kkm ?? 0);
-      const { data: es } = await db
-        .from("exam_students")
-        .select("kkm")
-        .eq("exam_id", a.exam_id)
-        .eq("student_id", a.student_id)
-        .maybeSingle();
-      if (es?.kkm != null) kkm = Number(es.kkm);
+      if (studentSettings.data?.kkm != null) kkm = Number(studentSettings.data.kkm);
 
       if (score < kkm) {
         throw new Error(
           `Tidak dapat mengirim jawaban: nilai kamu ${score} masih di bawah KKM ${kkm}. Periksa kembali jawaban atau hubungi guru untuk bantuan.`
         );
       }
+      alreadyGraded = true;
     }
 
-    await submitAttempt(db, a.id);
+    await submitAttempt(db, a.id, undefined, alreadyGraded);
     return { status: "submitted" as const };
   });
 
@@ -427,21 +438,25 @@ export const checkKKM = createServerFn({ method: "POST" })
     const e = a.exams as any;
 
     let kkm = Number(e.kkm ?? 0);
-    const { data: es } = await db
-      .from("exam_students")
-      .select("kkm")
-      .eq("exam_id", a.exam_id)
-      .eq("student_id", a.student_id)
-      .maybeSingle();
-    if (es?.kkm != null) kkm = Number(es.kkm);
-
     // Grade the attempt without submitting
-    await db.rpc("grade_attempt", { _attempt: a.id });
-    const { data: fresh } = await db
+    const [gradeResult, studentSettings] = await Promise.all([
+      db.rpc("grade_attempt", { _attempt: a.id }),
+      db
+        .from("exam_students")
+        .select("kkm")
+        .eq("exam_id", a.exam_id)
+        .eq("student_id", a.student_id)
+        .maybeSingle(),
+    ]);
+    if (gradeResult.error) throw new Error("Gagal menghitung nilai ujian.");
+    if (studentSettings.error) throw new Error("Gagal memuat KKM siswa.");
+    if (studentSettings.data?.kkm != null) kkm = Number(studentSettings.data.kkm);
+    const { data: fresh, error: scoreError } = await db
       .from("attempts")
       .select("score")
       .eq("id", a.id)
       .single();
+    if (scoreError || !fresh) throw new Error("Gagal memuat hasil penilaian.");
     const score = Number(fresh?.score ?? 0);
 
     return { score, kkm, passed: score >= kkm };

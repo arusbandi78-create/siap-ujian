@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { durationText, fmtDate, statusLabel, typeLabel, violationLabel } from "@/lib/labels";
 import { QuestionMediaView } from "@/components/QuestionMedia";
 import { parseMedia } from "@/lib/question-media";
+import { canResumeAfterExit, readAllRows } from "@/lib/exam-rules";
 
 export const Route = createFileRoute("/_authenticated/guru/hasil/$id")({ head: () => ({ meta: [{ title: "Hasil Ujian — SiapUjian" }, { name: "description", content: "Nilai siswa dan verifikasi izin melanjutkan ujian." }, { property: "og:title", content: "Hasil Ujian — SiapUjian" }, { property: "og:description", content: "Nilai siswa dan verifikasi izin melanjutkan ujian." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" }] }), component: Hasil });
 
@@ -21,7 +22,7 @@ function Hasil() {
   const qc = useQueryClient();
   const [detail, setDetail] = useState<string | null>(null);
 
-  const { data } = useQuery({
+  const { data, isError } = useQuery({
     queryKey: ["results", id],
     refetchInterval: 10000,
     queryFn: async () => {
@@ -30,9 +31,39 @@ function Hasil() {
         supabase.from("attempts").select("id, status, score, started_at, submitted_at, deadline_at, violation_count, students(full_name, username, class_name)").eq("exam_id", id).order("created_at"),
       ]);
       if (ex.error) throw ex.error;
-      return { exam: ex.data, attempts: (at.data ?? []) as any[] };
+      if (at.error) throw at.error;
+      const attempts = at.data ?? [];
+      const suspendedIds = attempts
+        .filter((attempt) => attempt.status === "suspended")
+        .map((attempt) => attempt.id);
+      const latestViolationByAttempt = new Map<string, string>();
+      if (suspendedIds.length > 0) {
+        const violations = await readAllRows<{ attempt_id: string; type: string }>((from, to) =>
+          supabase
+            .from("violations")
+            .select("attempt_id, type, occurred_at")
+            .in("attempt_id", suspendedIds)
+            .order("occurred_at", { ascending: false })
+            .order("id", { ascending: false })
+            .range(from, to),
+        );
+        for (const violation of violations) {
+          if (!latestViolationByAttempt.has(violation.attempt_id)) {
+            latestViolationByAttempt.set(violation.attempt_id, violation.type);
+          }
+        }
+      }
+      return {
+        exam: ex.data,
+        attempts: attempts
+          .map((attempt) => ({
+            ...attempt,
+            last_violation_type: latestViolationByAttempt.get(attempt.id) ?? null,
+          })) as any[],
+      };
     },
   });
+  if (isError) return <p className="text-muted-foreground">Hasil ujian belum dapat dimuat. Coba lagi.</p>;
   if (!data) return <p className="text-muted-foreground">Memuat…</p>;
 
   const done = data.attempts.filter((a) => a.status === "submitted" && a.score != null);
@@ -79,20 +110,35 @@ function Hasil() {
           <Table>
             <TableHeader><TableRow><TableHead>Siswa</TableHead><TableHead>Status</TableHead><TableHead>Nilai</TableHead><TableHead>Waktu</TableHead><TableHead>Pelanggaran</TableHead><TableHead className="text-right">Aksi</TableHead></TableRow></TableHeader>
             <TableBody>
-              {data.attempts.map((a) => (
-                <TableRow key={a.id}>
-                  <TableCell><p className="font-medium">{a.students?.full_name}</p><p className="text-xs text-muted-foreground">{a.students?.username} · {a.students?.class_name}</p></TableCell>
-                  <TableCell><Badge variant={a.status === "suspended" ? "destructive" : a.status === "submitted" ? "default" : "secondary"}>{statusLabel[a.status]}</Badge></TableCell>
-                  <TableCell className="font-bold">{a.score != null ? <span className={Number(a.score) >= data.exam.kkm ? "text-success" : "text-destructive"}>{a.score}</span> : "-"}</TableCell>
-                  <TableCell className="text-xs">{a.started_at ? <>{fmtDate(a.started_at)}<br />{a.submitted_at ? durationText(a.started_at, a.submitted_at) : "berlangsung"}</> : "-"}</TableCell>
-                  <TableCell>{a.violation_count}</TableCell>
-                  <TableCell className="space-x-1 whitespace-nowrap text-right">
-                    {a.status === "suspended" && <Button size="sm" onClick={() => verify(a.id)}><ShieldCheck className="h-4 w-4" /> Verifikasi</Button>}
-                    {a.started_at && <Button size="sm" variant="outline" onClick={() => setDetail(a.id)}><Eye className="h-4 w-4" /> Detail</Button>}
-                    <Button size="sm" variant="ghost" onClick={() => reset(a.id)}>Reset</Button>
-                  </TableCell>
-                </TableRow>
-              ))}
+              {data.attempts.map((a) => {
+                const selfResumable = a.status === "suspended" && canResumeAfterExit(a.last_violation_type);
+                return (
+                  <TableRow key={a.id}>
+                    <TableCell>
+                      <p className="font-medium">{a.students?.full_name}</p>
+                      <p className="text-xs text-muted-foreground">{a.students?.username} · {a.students?.class_name}</p>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={a.status === "suspended" && !selfResumable ? "destructive" : a.status === "submitted" ? "default" : "secondary"}>
+                        {selfResumable ? "Bisa lanjut sendiri" : statusLabel[a.status]}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="font-bold">
+                      {a.score != null ? <span className={Number(a.score) >= data.exam.kkm ? "text-success" : "text-destructive"}>{a.score}</span> : "-"}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {a.started_at ? <>{fmtDate(a.started_at)}<br />{a.submitted_at ? durationText(a.started_at, a.submitted_at) : "berlangsung"}</> : "-"}
+                    </TableCell>
+                    <TableCell>{a.violation_count}</TableCell>
+                    <TableCell className="space-x-1 whitespace-nowrap text-right">
+                      {a.status === "suspended" && selfResumable && <span className="text-xs text-muted-foreground">Lanjutkan di HP</span>}
+                      {a.status === "suspended" && !selfResumable && <Button size="sm" onClick={() => verify(a.id)}><ShieldCheck className="h-4 w-4" /> Verifikasi</Button>}
+                      {a.started_at && <Button size="sm" variant="outline" onClick={() => setDetail(a.id)}><Eye className="h-4 w-4" /> Detail</Button>}
+                      <Button size="sm" variant="ghost" onClick={() => reset(a.id)}>Reset</Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </div>

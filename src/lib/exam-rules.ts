@@ -141,6 +141,10 @@ export async function readAllRows<T>(page: (from: number, to: number) => Promise
   }
 }
 
+export function canResumeAfterExit(type: string | null): boolean {
+  return type === "page_exit" || type === "tab_hidden";
+}
+
 export function batches<T>(rows: T[], size = ANSWER_BATCH_SIZE): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < rows.length; i += size) out.push(rows.slice(i, i + size));

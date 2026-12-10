@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import {
   batches,
+  canResumeAfterExit,
   filterStudentsForExam,
   parseQuestionCountImport,
   readAllRows,
@@ -13,6 +14,12 @@ import { useExamGuard } from "@/hooks/use-exam-guard";
 
 describe("Exam rules", () => {
   const bank = Array.from({ length: 2500 }, (_, i) => `q${i}`);
+  it("allows students to resume after leaving or backgrounding the app", () => {
+    expect(canResumeAfterExit("page_exit")).toBe(true);
+    expect(canResumeAfterExit("tab_hidden")).toBe(true);
+    expect(canResumeAfterExit("exit_fullscreen")).toBe(false);
+    expect(canResumeAfterExit(null)).toBe(false);
+  });
   it("does not truncate the uploaded question bank", async () => {
     const rows = await readAllRows(async (from, to) => ({ data: bank.slice(from, to + 1), error: null }));
     expect(rows).toEqual(bank);

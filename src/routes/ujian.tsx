@@ -24,7 +24,7 @@ import {
 import { studentSession, backupKey, examCacheKey, pendingSubmitKey, clearExamCache, exitLockKey, activeExamKey, retryExamKey } from "@/lib/student-session";
 import { OfflineHelp, SyncStatus } from "@/components/OfflineHelp";
 import { useExamGuard, enterFullscreen, exitFullscreen, type ViolationType } from "@/hooks/use-exam-guard";
-import { batches } from "@/lib/exam-rules";
+import { batches, canResumeAfterExit } from "@/lib/exam-rules";
 import { fmtDate } from "@/lib/labels";
 import { prepareExamAlarm, playExamAlarm, stopExamAlarm, releaseExamAlarm } from "@/lib/exam-alarm";
 import { VolumeX } from "lucide-react";
@@ -53,8 +53,6 @@ type Val = number | boolean | string | null;
 type Ans = Record<string, { value: Val; flagged: boolean }>;
 
 type Cached = { info: Info; exam: Started; offset: number };
-
-const canResumeAfterExit = (type: string | null) => type === "page_exit" || type === "tab_hidden";
 
 const isNetworkError = (e: unknown) =>
   !navigator.onLine || e instanceof TypeError || /fetch|network|failed to/i.test((e as Error)?.message ?? "");
