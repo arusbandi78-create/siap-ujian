@@ -2,11 +2,13 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import {
   batches,
+  canResumeAfterExit,
   filterStudentsForExam,
   readAllRows,
   seededShuffle,
   selectExamQuestions,
   selectRetryExamQuestions,
+  shouldContinueForKkm,
 } from "./exam-rules";
 import { MEDIA_BUCKET, parseMedia, type PlayableMedia } from "./question-media";
 
@@ -49,11 +51,43 @@ async function submitAttempt(db: any, attemptId: string, at?: string, alreadyGra
   if (error) throw new Error("Gagal mengirim hasil ujian.");
 }
 
-/** Auto-submit when the server deadline has passed. Returns current status. */
-async function finalizeIfExpired(db: any, a: any): Promise<string> {
+async function gradeAndReadKkm(db: any, a: any): Promise<{ score: number; kkm: number }> {
+  const [gradeResult, studentSettings] = await Promise.all([
+    db.rpc("grade_attempt", { _attempt: a.id }),
+    db
+      .from("exam_students")
+      .select("kkm")
+      .eq("exam_id", a.exam_id)
+      .eq("student_id", a.student_id)
+      .maybeSingle(),
+  ]);
+  if (gradeResult.error) throw new Error("Gagal menghitung nilai ujian.");
+  if (studentSettings.error) throw new Error("Gagal memuat KKM siswa.");
+  const { data: fresh, error: scoreError } = await db
+    .from("attempts")
+    .select("score")
+    .eq("id", a.id)
+    .single();
+  if (scoreError || !fresh) throw new Error("Gagal memuat hasil penilaian.");
+
+  return {
+    score: Number(fresh.score ?? 0),
+    kkm: studentSettings.data?.kkm == null ? Number(a.exams.kkm ?? 0) : Number(studentSettings.data.kkm),
+  };
+}
+
+/** Auto-submit at the deadline unless a KKM-required attempt is still below its threshold. */
+async function finalizeIfExpired(db: any, a: any, deferKkmCheck = false): Promise<string> {
   if ((a.status === "in_progress" || a.status === "suspended") && a.deadline_at) {
     if (Date.now() >= new Date(a.deadline_at).getTime()) {
-      await submitAttempt(db, a.id, a.deadline_at);
+      if (a.exams.require_kkm) {
+        if (deferKkmCheck) return a.status;
+        const { score, kkm } = await gradeAndReadKkm(db, a);
+        if (shouldContinueForKkm(true, score, kkm)) return a.status;
+        await submitAttempt(db, a.id, a.deadline_at, true);
+      } else {
+        await submitAttempt(db, a.id, a.deadline_at);
+      }
       a.status = "submitted";
     }
   }
@@ -329,7 +363,12 @@ export const saveAnswers = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const { db, a } = await loadAttempt(data.token);
-    const status = await finalizeIfExpired(db, a);
+    const deferKkmCheck =
+      a.status === "in_progress" &&
+      a.exams.require_kkm &&
+      a.deadline_at &&
+      Date.now() >= new Date(a.deadline_at).getTime();
+    const status = await finalizeIfExpired(db, a, deferKkmCheck);
     if (status !== "in_progress") return { status, saved: 0 };
     const allowed = new Set<string>(a.question_order ?? []);
     const rows = data.answers
@@ -346,7 +385,8 @@ export const saveAnswers = createServerFn({ method: "POST" })
       if (error) throw new Error("Gagal menyimpan jawaban.");
     }
     await db.from("attempts").update({ last_seen_at: new Date().toISOString() }).eq("id", a.id);
-    return { status, saved: rows.length };
+    const finalStatus = deferKkmCheck ? await finalizeIfExpired(db, a) : status;
+    return { status: finalStatus, saved: rows.length };
   });
 
 export const logViolation = createServerFn({ method: "POST" })
@@ -396,29 +436,7 @@ export const submitExam = createServerFn({ method: "POST" })
     // terima pengumpulan hanya jika nilai sudah mencapai atau melebihi KKM.
     let alreadyGraded = false;
     if (e.require_kkm) {
-      const [gradeResult, studentSettings] = await Promise.all([
-        db.rpc("grade_attempt", { _attempt: a.id }),
-        db
-          .from("exam_students")
-          .select("kkm")
-          .eq("exam_id", a.exam_id)
-          .eq("student_id", a.student_id)
-          .maybeSingle(),
-      ]);
-      if (gradeResult.error) throw new Error("Gagal menghitung nilai ujian.");
-      if (studentSettings.error) throw new Error("Gagal memuat KKM siswa.");
-      const { data: fresh, error: scoreError } = await db
-        .from("attempts")
-        .select("score")
-        .eq("id", a.id)
-        .single();
-      if (scoreError || !fresh) throw new Error("Gagal memuat hasil penilaian.");
-      const score = Number(fresh?.score ?? 0);
-
-      // Gunakan KKM per-siswa jika diatur, fallback ke KKM ujian global.
-      let kkm = Number(e.kkm ?? 0);
-      if (studentSettings.data?.kkm != null) kkm = Number(studentSettings.data.kkm);
-
+      const { score, kkm } = await gradeAndReadKkm(db, a);
       if (score < kkm) {
         throw new Error(
           `Tidak dapat mengirim jawaban: nilai kamu ${score} masih di bawah KKM ${kkm}. Periksa kembali jawaban atau hubungi guru untuk bantuan.`
@@ -435,30 +453,18 @@ export const checkKKM = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => tokenSchema.parse(d))
   .handler(async ({ data }) => {
     const { db, a } = await loadAttempt(data.token);
-    const e = a.exams as any;
-
-    let kkm = Number(e.kkm ?? 0);
-    // Grade the attempt without submitting
-    const [gradeResult, studentSettings] = await Promise.all([
-      db.rpc("grade_attempt", { _attempt: a.id }),
-      db
-        .from("exam_students")
-        .select("kkm")
-        .eq("exam_id", a.exam_id)
-        .eq("student_id", a.student_id)
-        .maybeSingle(),
-    ]);
-    if (gradeResult.error) throw new Error("Gagal menghitung nilai ujian.");
-    if (studentSettings.error) throw new Error("Gagal memuat KKM siswa.");
-    if (studentSettings.data?.kkm != null) kkm = Number(studentSettings.data.kkm);
-    const { data: fresh, error: scoreError } = await db
-      .from("attempts")
-      .select("score")
-      .eq("id", a.id)
-      .single();
-    if (scoreError || !fresh) throw new Error("Gagal memuat hasil penilaian.");
-    const score = Number(fresh?.score ?? 0);
-
+    if (a.status !== "in_progress" || !a.exams.require_kkm) {
+      throw new Error("Pemeriksaan KKM tidak tersedia.");
+    }
+    const { score, kkm } = await gradeAndReadKkm(db, a);
+    if (
+      a.deadline_at &&
+      Date.now() >= new Date(a.deadline_at).getTime() &&
+      !shouldContinueForKkm(true, score, kkm)
+    ) {
+      await submitAttempt(db, a.id, a.deadline_at, true);
+      a.status = "submitted";
+    }
     return { score, kkm, passed: score >= kkm };
   });
 
@@ -555,7 +561,46 @@ export const getResult = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => tokenSchema.parse(d))
   .handler(async ({ data }) => {
     const { db, a } = await loadAttempt(data.token);
-    await finalizeIfExpired(db, a);
+    let reopenedForKkm = false;
+    if (a.status === "submitted" && a.exams.require_kkm) {
+      const { score, kkm } = await gradeAndReadKkm(db, a);
+      if (shouldContinueForKkm(true, score, kkm)) {
+        let resumeAllowed = a.violation_count === 0;
+        if (!resumeAllowed) {
+          const { data: lastViolation, error: violationError } = await db
+            .from("violations")
+            .select("type")
+            .eq("attempt_id", a.id)
+            .order("occurred_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (violationError) throw new Error("Gagal memuat status pelanggaran.");
+          resumeAllowed = canResumeAfterExit(lastViolation?.type ?? null);
+        }
+        const status = resumeAllowed ? "in_progress" : "suspended";
+        const { data: reopened, error } = await db
+          .from("attempts")
+          .update({
+            status,
+            submitted_at: null,
+            resume_allowed: resumeAllowed,
+            resume_version: a.resume_version + 1,
+          })
+          .eq("id", a.id)
+          .eq("status", "submitted")
+          .select("id")
+          .maybeSingle();
+        if (error) throw new Error("Gagal melanjutkan ujian yang belum mencapai KKM.");
+        if (reopened) {
+          a.status = status;
+          a.submitted_at = null;
+          a.resume_allowed = resumeAllowed;
+          a.resume_version += 1;
+          reopenedForKkm = true;
+        }
+      }
+    }
+    if (!reopenedForKkm) await finalizeIfExpired(db, a);
     const base = {
       status: a.status as string,
       title: a.exams.title as string,

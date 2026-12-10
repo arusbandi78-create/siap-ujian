@@ -145,6 +145,10 @@ export function canResumeAfterExit(type: string | null): boolean {
   return type === "page_exit" || type === "tab_hidden";
 }
 
+export function shouldContinueForKkm(requireKkm: boolean, score: number, kkm: number): boolean {
+  return requireKkm && score < kkm;
+}
+
 export function batches<T>(rows: T[], size = ANSWER_BATCH_SIZE): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < rows.length; i += size) out.push(rows.slice(i, i + size));

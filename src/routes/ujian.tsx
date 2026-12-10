@@ -578,7 +578,10 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
     setSubmitting(true);
     try {
       const ok = await flush();
-      if (!ok) throw new TypeError("network");
+      if (!ok) {
+        if (finished.current) return;
+        throw new TypeError("network");
+      }
       if (exam.exam.require_kkm) {
         setCheckingKKM(true);
         const res = await fCheckKKM({ data: { token } });
@@ -595,9 +598,16 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
           finish();
           return;
         } catch (e) {
+          const retryable = e instanceof TypeError || !navigator.onLine;
+          if (!retryable) {
+            localStorage.removeItem(pendingSubmitKey(token));
+            setWaitingSubmit(false);
+            toast.error((e as Error).message);
+            setSubmitting(false);
+            return;
+          }
           if (i === 2 || !navigator.onLine) {
-            if (!(e instanceof TypeError) && navigator.onLine) toast.error((e as Error).message);
-            else toast.info("Belum ada koneksi. Jawaban aman di perangkat dan akan dikirim otomatis saat internet kembali.");
+            toast.info("Belum ada koneksi. Jawaban aman di perangkat dan akan dikirim otomatis saat internet kembali.");
             setSubmitting(false);
             return;
           }
@@ -624,9 +634,16 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
         finish();
         return;
       } catch (e) {
+        const retryable = e instanceof TypeError || !navigator.onLine;
+        if (!retryable) {
+          localStorage.removeItem(pendingSubmitKey(token));
+          setWaitingSubmit(false);
+          toast.error((e as Error).message);
+          setSubmitting(false);
+          return;
+        }
         if (i === 2 || !navigator.onLine) {
-          if (!(e instanceof TypeError) && navigator.onLine) toast.error((e as Error).message);
-          else toast.info("Belum ada koneksi. Jawaban aman di perangkat dan akan dikirim otomatis saat internet kembali.");
+          toast.info("Belum ada koneksi. Jawaban aman di perangkat dan akan dikirim otomatis saat internet kembali.");
           setSubmitting(false);
           return;
         }
@@ -797,6 +814,13 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
             </div>
           </div>
         )}
+        {remaining <= 0 && exam.exam.require_kkm && (
+          <div className="border-t border-primary/20 bg-primary/5 px-4 py-2.5 text-sm text-primary">
+            <p className="mx-auto max-w-6xl">
+              Waktu ujian habis. Karena nilai belum mencapai KKM, lanjutkan mengerjakan; jawaban akan terkirim setelah nilai mencapai KKM.
+            </p>
+          </div>
+        )}
         {kkmBlocked && !reviewing && (
           <div className="border-t border-destructive bg-destructive/10 px-4 py-3 text-sm">
             <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
@@ -901,7 +925,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
               {kkmResult
                 ? kkmResult.passed
                   ? `Nilai kamu ${kkmResult.score} telah mencapai KKM ${kkmResult.kkm}. Silakan kirim nilai.`
-                  : `Nilai kamu ${kkmResult.score} masih di bawah KKM ${kkmResult.kkm}. Tinjau jawaban satu per satu sebelum mengulang ujian.`
+                  : `Nilai kamu ${kkmResult.score} masih di bawah KKM ${kkmResult.kkm}. Lanjutkan mengerjakan atau tinjau jawabanmu.`
                 : unanswered > 0
                   ? `Masih ada ${unanswered} soal belum dijawab. `
                   : "Semua soal sudah dijawab. "}
@@ -914,7 +938,10 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
             {kkmResult ? kkmResult.passed ? (
               <AlertDialogAction onClick={handleKirimNilai} disabled={submitting || checkingKKM}>{submitting || checkingKKM ? "Mengirim…" : "Kirim Nilai"}</AlertDialogAction>
             ) : (
-              <AlertDialogAction onClick={startReview}>Kunci Jawaban</AlertDialogAction>
+              <>
+                <AlertDialogCancel onClick={() => setKkmResult(null)}>Lanjutkan mengerjakan</AlertDialogCancel>
+                <AlertDialogAction onClick={startReview}>Kunci Jawaban</AlertDialogAction>
+              </>
             ) : (
               <AlertDialogAction onClick={doSubmit} disabled={submitting || checkingKKM}>{submitting || checkingKKM ? "Memeriksa nilai…" : "Ya, kirim"}</AlertDialogAction>
             )}

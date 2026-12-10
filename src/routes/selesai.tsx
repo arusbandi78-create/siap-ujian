@@ -36,9 +36,15 @@ function Selesai() {
     const t = studentSession.get();
     if (t)
       fRes({ data: { token: t } })
-        .then(setR)
+        .then((result) => {
+          if (result.status === "in_progress" || result.status === "suspended") {
+            navigate({ to: "/ujian" });
+            return;
+          }
+          setR(result);
+        })
         .catch(() => setR(null));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fRes, navigate]);
 
   const handleKerjakanUlang = useCallback(async () => {
     const token = studentSession.get();

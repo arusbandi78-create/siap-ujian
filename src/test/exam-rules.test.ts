@@ -8,6 +8,7 @@ import {
   readAllRows,
   selectExamQuestions,
   selectRetryExamQuestions,
+  shouldContinueForKkm,
   updateAllowedStudentIdsForQuestionCounts,
 } from "@/lib/exam-rules";
 import { useExamGuard } from "@/hooks/use-exam-guard";
@@ -19,6 +20,11 @@ describe("Exam rules", () => {
     expect(canResumeAfterExit("tab_hidden")).toBe(true);
     expect(canResumeAfterExit("exit_fullscreen")).toBe(false);
     expect(canResumeAfterExit(null)).toBe(false);
+  });
+  it("keeps a KKM-required attempt open past the deadline until it reaches KKM", () => {
+    expect(shouldContinueForKkm(true, 71.79, 75)).toBe(true);
+    expect(shouldContinueForKkm(true, 75, 75)).toBe(false);
+    expect(shouldContinueForKkm(false, 71.79, 75)).toBe(false);
   });
   it("does not truncate the uploaded question bank", async () => {
     const rows = await readAllRows(async (from, to) => ({ data: bank.slice(from, to + 1), error: null }));
