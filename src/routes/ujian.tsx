@@ -610,7 +610,7 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
       setSubmitting(false);
       toast.error((e as Error).message);
     } finally {
-      if (!exam.exam.require_kkm) setSubmitting(false);
+      setSubmitting(false);
     }
   }, [flush, fCheckKKM, fSubmit, token, exam.exam.require_kkm, finish]);
 
