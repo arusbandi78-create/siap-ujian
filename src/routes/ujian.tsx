@@ -9,7 +9,18 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { getExamInfo, checkKKM, reviewAnswer, logViolation, resumeExamAfterWarning, resetAttempt, saveAnswers, startExam, submitExam } from "@/lib/exam.functions";
+import {
+  getExamInfo,
+  checkKKM,
+  reviewAnswer,
+  logViolation,
+  resumeExamAfterWarning,
+  resumeExamAfterExit,
+  resetAttempt,
+  saveAnswers,
+  startExam,
+  submitExam,
+} from "@/lib/exam.functions";
 import { studentSession, backupKey, examCacheKey, pendingSubmitKey, clearExamCache, exitLockKey, activeExamKey, retryExamKey } from "@/lib/student-session";
 import { OfflineHelp, SyncStatus } from "@/components/OfflineHelp";
 import { useExamGuard, enterFullscreen, exitFullscreen, type ViolationType } from "@/hooks/use-exam-guard";
@@ -43,6 +54,8 @@ type Ans = Record<string, { value: Val; flagged: boolean }>;
 
 type Cached = { info: Info; exam: Started; offset: number };
 
+const canResumeAfterExit = (type: string | null) => type === "page_exit" || type === "tab_hidden";
+
 const isNetworkError = (e: unknown) =>
   !navigator.onLine || e instanceof TypeError || /fetch|network|failed to/i.test((e as Error)?.message ?? "");
 
@@ -65,6 +78,7 @@ function UjianPage() {
   const fStart = useServerFn(startExam);
   const fReset = useServerFn(resetAttempt);
   const fResumeAfterWarning = useServerFn(resumeExamAfterWarning);
+  const fResumeAfterExit = useServerFn(resumeExamAfterExit);
 
   const showViolationWarning = useCallback((type: ViolationType, version: number) => {
     selfResumableViolationVersion.current = type === "page_exit" ? null : version;
@@ -224,11 +238,12 @@ function UjianPage() {
             return;
           }
         }
-        if (i.status === "submitted") { clearExamCache(t); navigate({ to: "/selesai" }); }
-        else if (i.status === "suspended") {
-          setPhase("suspended");
-        }
-        else if (localStorage.getItem(exitLockKey(t))) {
+        if (i.status === "submitted") {
+          clearExamCache(t);
+          navigate({ to: "/selesai" });
+        } else if (i.status === "suspended") {
+          setPhase(canResumeAfterExit(i.last_violation_type) ? "instructions" : "suspended");
+        } else if (localStorage.getItem(exitLockKey(t))) {
           const version = Number(localStorage.getItem(exitLockKey(t)));
           if (i.resume_version > version) { localStorage.removeItem(exitLockKey(t)); localStorage.removeItem(activeExamKey(t)); setPhase("instructions"); }
           else { void logViolation({ data: { token: t, type: "page_exit", version } }); setPhase("suspended"); }
@@ -283,6 +298,11 @@ function UjianPage() {
     }
     if (offlineMode && !navigator.onLine && resumeFromCache(token)) return;
     try {
+      if (info?.status === "suspended" && canResumeAfterExit(info.last_violation_type)) {
+        await fResumeAfterExit({ data: { token, version: info.resume_version } });
+        localStorage.removeItem(exitLockKey(token));
+        localStorage.removeItem(activeExamKey(token));
+      }
       const r = await fStart({ data: { token } });
       if (r.status === "submitted") { clearExamCache(token); return navigate({ to: "/selesai" }); }
       if (r.status === "suspended") return setPhase("suspended");
@@ -300,14 +320,19 @@ function UjianPage() {
       await exitFullscreen();
       toast.error(isNetworkError(e) ? "Tidak ada koneksi internet. Sambungkan internet lalu coba lagi." : (e as Error).message);
     }
-  }, [token, info, fStart, navigate, offlineMode, resumeFromCache]);
+  }, [token, info, fStart, fResumeAfterExit, navigate, offlineMode, resumeFromCache]);
 
-  // Suspended: poll until teacher verifies
+  // Suspended attempts can become self-resumable after an app exit is recorded.
   useEffect(() => {
     if (phase !== "suspended" || !token) return;
     const iv = setInterval(async () => {
       try {
         const i = await fInfo({ data: { token } });
+        if (i.status === "suspended" && canResumeAfterExit(i.last_violation_type)) {
+          setInfo(i);
+          setPhase("instructions");
+          return;
+        }
         if (i.status === "in_progress" && (!localStorage.getItem(exitLockKey(token)) || i.resume_version > Number(localStorage.getItem(exitLockKey(token))))) { localStorage.removeItem(exitLockKey(token)); localStorage.removeItem(activeExamKey(token)); setInfo(i); setPhase("instructions"); toast.success("Guru telah memverifikasi. Silakan lanjutkan ujian."); }
         if (i.status === "in_progress" && localStorage.getItem(exitLockKey(token)) && i.resume_version <= Number(localStorage.getItem(exitLockKey(token)))) {
           await logViolation({ data: { token, type: "page_exit", version: Number(localStorage.getItem(exitLockKey(token))) } });
@@ -366,7 +391,9 @@ function UjianPage() {
 
   const now = Date.now();
   const notYet = now < new Date(info.exam.start_at).getTime();
-  const resumed = info.status === "in_progress";
+  const resumed =
+    info.status === "in_progress" ||
+    (info.status === "suspended" && canResumeAfterExit(info.last_violation_type));
   return (
     <div className="min-h-screen bg-background">
       <header className="mx-auto flex max-w-3xl items-center justify-between px-4 py-5"><Brand /><span className="text-sm text-muted-foreground">{info.student.full_name} · {info.student.class_name}</span></header>
@@ -378,14 +405,17 @@ function UjianPage() {
             <Fact k="Jumlah soal" v={info.total_questions} />
             <Fact k="Durasi" v={`${info.exam.duration_minutes} menit`} />
             <Fact k="KKM" v={info.exam.kkm} />
-            <Fact k="Jika keluar" v="Izin guru wajib" />
+            <Fact k="Jika keluar" v="Bisa lanjut sendiri" />
           </div>
           <p className="mt-4 text-sm text-muted-foreground">Jadwal: {fmtDate(info.exam.start_at)} – {fmtDate(info.exam.end_at)}</p>
           <h2 className="mt-6 font-bold">Instruksi</h2>
           <p className="mt-1 whitespace-pre-wrap text-sm">{info.exam.instructions || "Kerjakan dengan jujur."}</p>
           <ul className="mt-4 space-y-1.5 rounded-xl bg-secondary p-4 text-sm text-secondary-foreground">
-            <li>• Ujian berjalan dalam mode layar penuh. Jangan berpindah tab, aplikasi, atau jendela.</li>
-            <li>• Keluar, pindah tab/aplikasi, menutup, atau memuat ulang ujian langsung menangguhkan pengerjaan sampai guru memberi izin.</li>
+            <li>• Ujian berjalan dalam mode layar penuh. Jangan berpindah tab atau jendela.</li>
+            <li>
+              • Jika aplikasi tertutup atau masuk ke latar belakang, ujian ditangguhkan dan
+              dapat dilanjutkan sendiri saat dibuka kembali.
+            </li>
             <li>• Jawaban tersimpan otomatis, juga saat koneksi terputus.</li>
             <li>• Saat waktu habis, jawaban dikirim otomatis.</li>
             <li>• Aplikasi tidak menggunakan kamera, mikrofon, atau data pribadi lain.</li>
@@ -667,18 +697,49 @@ function ExamRunner({ token, exam, onViolationDetected, onSuspended, onDone, onR
     return () => clearInterval(iv);
   }, [deadline, doSubmit]);
 
-  const handleViolation = useCallback((type: ViolationType) => {
-    if (finished.current || locked.current) return;
-    locked.current = true;
-    playExamAlarm();
-    localStorage.setItem(exitLockKey(token), String(exam.resume_version));
-    localStorage.setItem(allKey, JSON.stringify(answersRef.current));
-    localStorage.setItem(bk, JSON.stringify(Object.fromEntries([...dirty.current].map((id) => [id, answersRef.current[id]]))));
-    // Keepalive survives page close; the endpoint verifies the attempt token.
-    void fetch("/api/public/exam-exit", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ type, version: exam.resume_version }), keepalive: true }).catch(() => {});
-    void fViolation({ data: { token, type, version: exam.resume_version } }).catch(() => {});
-    onViolationDetected(type, exam.resume_version);
-  }, [fViolation, token, onViolationDetected, exam.resume_version, allKey, bk]);
+  const handleViolation = useCallback(
+    (type: ViolationType) => {
+      if (finished.current) return;
+      if (locked.current) {
+        if (type === "page_exit") {
+          void fetch("/api/public/exam-exit", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ type, version: exam.resume_version }),
+            keepalive: true,
+          }).catch(() => {});
+          void fViolation({ data: { token, type, version: exam.resume_version } }).catch(() => {});
+        }
+        return;
+      }
+      locked.current = true;
+      playExamAlarm();
+      localStorage.setItem(exitLockKey(token), String(exam.resume_version));
+      localStorage.setItem(allKey, JSON.stringify(answersRef.current));
+      localStorage.setItem(
+        bk,
+        JSON.stringify(
+          Object.fromEntries([...dirty.current].map((id) => [id, answersRef.current[id]])),
+        ),
+      );
+      // Keepalive survives page close; the endpoint verifies the attempt token.
+      void fetch("/api/public/exam-exit", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ type, version: exam.resume_version }),
+        keepalive: true,
+      }).catch(() => {});
+      void fViolation({ data: { token, type, version: exam.resume_version } }).catch(() => {});
+      onViolationDetected(type, exam.resume_version);
+    },
+    [fViolation, token, onViolationDetected, exam.resume_version, allKey, bk],
+  );
 
   useEffect(() => {
     localStorage.setItem(activeExamKey(token), String(exam.resume_version));

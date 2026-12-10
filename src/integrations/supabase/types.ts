@@ -460,6 +460,10 @@ export type Database = {
         Args: { _hash: string; _version: number }
         Returns: undefined
       }
+      resume_exam_after_exit: {
+        Args: { _hash: string; _version: number }
+        Returns: undefined
+      }
       reset_student_pin: {
         Args: { _id: string; _pin: string }
         Returns: undefined

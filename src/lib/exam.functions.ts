@@ -183,12 +183,25 @@ export const getExamInfo = createServerFn({ method: "POST" })
       .maybeSingle();
     if (esQ?.question_count != null) studentQCount = Number(esQ.question_count);
     const total = studentQCount != null ? Math.min(studentQCount, count ?? 0) : (count ?? 0);
+    let lastViolationType: string | null = null;
+    if (status === "suspended") {
+      const { data: lastViolation, error: violationError } = await db
+        .from("violations")
+        .select("type")
+        .eq("attempt_id", a.id)
+        .order("occurred_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (violationError) throw new Error("Gagal memuat status pelanggaran.");
+      lastViolationType = lastViolation?.type ?? null;
+    }
     return {
       status: status as "ready" | "in_progress" | "suspended" | "submitted",
       serverNow: new Date().toISOString(),
       deadline_at: a.deadline_at as string | null,
       violation_count: a.violation_count as number,
       resume_version: a.resume_version as number,
+      last_violation_type: lastViolationType,
       student: a.students as { full_name: string; username: string; class_name: string },
       exam: examPublic(a.exams),
       total_questions: total,
@@ -347,6 +360,18 @@ export const resumeExamAfterWarning = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const db = await getAdmin();
     const { error } = await db.rpc("resume_exam_after_warning", {
+      _hash: await sha256(data.token),
+      _version: data.version,
+    });
+    if (error) throw new Error(error.message || "Ujian belum dapat dilanjutkan.");
+    return { ok: true as const };
+  });
+
+export const resumeExamAfterExit = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) => tokenSchema.extend({ version: z.number().int().min(0) }).parse(d))
+  .handler(async ({ data }) => {
+    const db = await getAdmin();
+    const { error } = await db.rpc("resume_exam_after_exit", {
       _hash: await sha256(data.token),
       _version: data.version,
     });
