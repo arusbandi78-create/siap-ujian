@@ -21,6 +21,7 @@ function Hasil() {
   const { id } = Route.useParams();
   const qc = useQueryClient();
   const [detail, setDetail] = useState<string | null>(null);
+  const [filters, setFilters] = useState({ student: "", status: "", score: "", time: "", violations: "" });
 
   const { data, isError } = useQuery({
     queryKey: ["results", id],
@@ -70,6 +71,21 @@ function Hasil() {
   const scores = done.map((a) => Number(a.score));
   const avg = scores.length ? (scores.reduce((s, x) => s + x, 0) / scores.length).toFixed(1) : "-";
   const pass = scores.filter((s) => s >= data.exam.kkm).length;
+  const filteredAttempts = data.attempts.filter((a) => {
+    const selfResumable = a.status === "suspended" && canResumeAfterExit(a.last_violation_type);
+    const status = selfResumable ? "Bisa lanjut sendiri" : String(statusLabel[a.status] ?? a.status);
+    const student = [a.students?.full_name, a.students?.username, a.students?.class_name].filter(Boolean).join(" ");
+    const time = a.started_at
+      ? `${fmtDate(a.started_at)} ${a.submitted_at ? durationText(a.started_at, a.submitted_at) : "berlangsung"}`
+      : "-";
+    const matches = (value: string, filter: string) =>
+      value.toLocaleLowerCase("id-ID").includes(filter.trim().toLocaleLowerCase("id-ID"));
+    return matches(student, filters.student)
+      && matches(status, filters.status)
+      && matches(String(a.score ?? "-"), filters.score)
+      && matches(time, filters.time)
+      && matches(String(a.violation_count), filters.violations);
+  });
 
   async function verify(aid: string) {
     if (!confirm("Verifikasi siswa dan izinkan melanjutkan ujian? Penghitung pelanggaran direset (riwayat tetap tersimpan).")) return;
@@ -108,9 +124,19 @@ function Hasil() {
       {data.attempts.length === 0 ? <Empty>Belum ada siswa yang masuk ujian ini.</Empty> : (
         <div className="overflow-x-auto rounded-2xl border bg-card">
           <Table>
-            <TableHeader><TableRow><TableHead>Siswa</TableHead><TableHead>Status</TableHead><TableHead>Nilai</TableHead><TableHead>Waktu</TableHead><TableHead>Pelanggaran</TableHead><TableHead className="text-right">Aksi</TableHead></TableRow></TableHeader>
+            <TableHeader>
+              <TableRow><TableHead>Siswa</TableHead><TableHead>Status</TableHead><TableHead>Nilai</TableHead><TableHead>Waktu</TableHead><TableHead>Pelanggaran</TableHead><TableHead className="text-right">Aksi</TableHead></TableRow>
+              <TableRow>
+                <TableHead><Input aria-label="Filter siswa" placeholder="Cari siswa…" value={filters.student} onChange={(e) => setFilters({ ...filters, student: e.target.value })} /></TableHead>
+                <TableHead><Input aria-label="Filter status" placeholder="Cari status…" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })} /></TableHead>
+                <TableHead><Input aria-label="Filter nilai" placeholder="Cari nilai…" value={filters.score} onChange={(e) => setFilters({ ...filters, score: e.target.value })} /></TableHead>
+                <TableHead><Input aria-label="Filter waktu" placeholder="Cari waktu…" value={filters.time} onChange={(e) => setFilters({ ...filters, time: e.target.value })} /></TableHead>
+                <TableHead><Input aria-label="Filter pelanggaran" placeholder="Cari jumlah…" value={filters.violations} onChange={(e) => setFilters({ ...filters, violations: e.target.value })} /></TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
             <TableBody>
-              {data.attempts.map((a) => {
+              {filteredAttempts.length === 0 ? <TableRow><TableCell colSpan={6} className="py-8 text-center text-muted-foreground">Tidak ada siswa yang cocok dengan filter.</TableCell></TableRow> : filteredAttempts.map((a) => {
                 const selfResumable = a.status === "suspended" && canResumeAfterExit(a.last_violation_type);
                 return (
                   <TableRow key={a.id}>
