@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { ArrowLeft, Download, ShieldCheck, Eye } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, Download, ShieldCheck, Eye } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader, StatCard, Empty } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ function Hasil() {
   const qc = useQueryClient();
   const [detail, setDetail] = useState<string | null>(null);
   const [filters, setFilters] = useState({ student: "", status: "", score: "", time: "", violations: "" });
+  const [sort, setSort] = useState<{ key: "student" | "status" | "score" | "time" | "violations"; direction: "asc" | "desc" } | null>(null);
 
   const { data, isError } = useQuery({
     queryKey: ["results", id],
@@ -86,6 +87,47 @@ function Hasil() {
       && matches(time, filters.time)
       && matches(String(a.violation_count), filters.violations);
   });
+  const sortedAttempts = sort ? [...filteredAttempts].sort((a, b) => {
+    let comparison = 0;
+    if (sort.key === "student") {
+      comparison = String(a.students?.full_name ?? "").localeCompare(String(b.students?.full_name ?? ""), "id");
+    } else if (sort.key === "status") {
+      const getStatus = (attempt: typeof a) =>
+        attempt.status === "suspended" && canResumeAfterExit(attempt.last_violation_type)
+          ? "Bisa lanjut sendiri"
+          : String(statusLabel[attempt.status] ?? attempt.status);
+      comparison = getStatus(a).localeCompare(getStatus(b), "id");
+    } else if (sort.key === "score") {
+      if (a.score == null || b.score == null) return a.score == null ? 1 : -1;
+      comparison = Number(a.score) - Number(b.score);
+    } else if (sort.key === "time") {
+      if (a.started_at == null || b.started_at == null) return a.started_at == null ? 1 : -1;
+      comparison = new Date(a.started_at).getTime() - new Date(b.started_at).getTime();
+    } else {
+      comparison = Number(a.violation_count) - Number(b.violation_count);
+    }
+    return sort.direction === "asc" ? comparison : -comparison;
+  }) : filteredAttempts;
+
+  function sortHeader(label: string, key: NonNullable<typeof sort>["key"]) {
+    const direction = sort?.key === key ? sort.direction : null;
+    return (
+      <TableHead aria-sort={direction === "asc" ? "ascending" : direction === "desc" ? "descending" : "none"}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-ml-3"
+          aria-label={`Urutkan ${label}${direction === "asc" ? " menurun" : " menaik"}`}
+          onClick={() => setSort((current) => current?.key === key
+            ? { key, direction: current.direction === "asc" ? "desc" : "asc" }
+            : { key, direction: "asc" })}
+        >
+          {label}
+          {direction === "asc" ? <ArrowUp /> : direction === "desc" ? <ArrowDown /> : <ArrowUpDown />}
+        </Button>
+      </TableHead>
+    );
+  }
 
   async function verify(aid: string) {
     if (!confirm("Verifikasi siswa dan izinkan melanjutkan ujian? Penghitung pelanggaran direset (riwayat tetap tersimpan).")) return;
@@ -125,7 +167,14 @@ function Hasil() {
         <div className="overflow-x-auto rounded-2xl border bg-card">
           <Table>
             <TableHeader>
-              <TableRow><TableHead>Siswa</TableHead><TableHead>Status</TableHead><TableHead>Nilai</TableHead><TableHead>Waktu</TableHead><TableHead>Pelanggaran</TableHead><TableHead className="text-right">Aksi</TableHead></TableRow>
+              <TableRow>
+                {sortHeader("Siswa", "student")}
+                {sortHeader("Status", "status")}
+                {sortHeader("Nilai", "score")}
+                {sortHeader("Waktu", "time")}
+                {sortHeader("Pelanggaran", "violations")}
+                <TableHead className="text-right">Aksi</TableHead>
+              </TableRow>
               <TableRow>
                 <TableHead><Input aria-label="Filter siswa" placeholder="Cari siswa…" value={filters.student} onChange={(e) => setFilters({ ...filters, student: e.target.value })} /></TableHead>
                 <TableHead><Input aria-label="Filter status" placeholder="Cari status…" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })} /></TableHead>
@@ -136,7 +185,7 @@ function Hasil() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredAttempts.length === 0 ? <TableRow><TableCell colSpan={6} className="py-8 text-center text-muted-foreground">Tidak ada siswa yang cocok dengan filter.</TableCell></TableRow> : filteredAttempts.map((a) => {
+              {sortedAttempts.length === 0 ? <TableRow><TableCell colSpan={6} className="py-8 text-center text-muted-foreground">Tidak ada siswa yang cocok dengan filter.</TableCell></TableRow> : sortedAttempts.map((a) => {
                 const selfResumable = a.status === "suspended" && canResumeAfterExit(a.last_violation_type);
                 return (
                   <TableRow key={a.id}>
